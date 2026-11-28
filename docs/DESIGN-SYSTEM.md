@@ -8,6 +8,7 @@ VRT Connect is a terminal product. The interface must stay legible, quiet and fu
 - Product: **VRT Connect**
 - Tagline: **BEYOND THE INTERFACE**
 - ASCII logo: [`assets/ascii/vrt.txt`](../assets/ascii/vrt.txt). Do not replace it with an image logo in terminal surfaces.
+- Application icon: [`assets/vrt.ico`](../assets/vrt.ico), a multi-size ICO (16, 24, 32, 48, 64, 128, 256 px). Source artwork: [`assets/vrt-logo.png`](../assets/vrt-logo.png).
 - Voice: direct, technical, no marketing superlatives, no emoji.
 
 ## Brand palette
