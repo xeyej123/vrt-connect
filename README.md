@@ -8,83 +8,85 @@
 
 **BEYOND THE INTERFACE**
 
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha.1-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#requirements)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#build-from-source)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
+**Русский** | [English](README.en.md)
 
-> A lightweight, native Rust VPN client with terminal UI, system-wide TUN and per-application split tunneling.
+[![Версия](https://img.shields.io/badge/version-0.1.0--alpha.1-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
+[![Платформа](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#требования)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#сборка-из-исходников)
+[![Лицензия](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
 
-**Public alpha `v0.1.0-alpha.1`.** Windows 11 x64 only. Read [Alpha limitations](#alpha-limitations) before connecting.
+> Лёгкий нативный VPN-клиент на Rust с терминальным интерфейсом, системным TUN и раздельным туннелированием приложений.
+
+**Публичная альфа `v0.1.0-alpha.1`.** Только Windows 11 x64. Перед подключением прочитайте раздел [Ограничения альфы](#ограничения-альфы).
 
 ---
 
-## Overview
+## Обзор
 
-VRT Connect is a native Windows VPN and proxy client developed by **Vector Runtime Technologies**. It is terminal-first: a Ratatui interface and a scriptable CLI share the same typed configuration, subscription engine, core orchestration, Windows networking and metrics code. There is no Electron shell, no embedded browser and no bundled account.
+VRT Connect — нативный VPN- и прокси-клиент для Windows от **Vector Runtime Technologies**. Клиент построен вокруг терминала: интерфейс Ratatui и сценарии CLI используют общие типизированные настройки, движок подписок, оркестрацию ядер, сетевой слой Windows и метрики. Здесь нет Electron, встроенного браузера и предустановленной учётной записи.
 
-Network cores are external, unmodified binaries. sing-box and Xray-core are discovered under `cores/<name>/<version>/` or configured with absolute paths. System-wide TUN is implemented with Wintun through a minimal privileged Windows service; the terminal UI and all business logic stay unprivileged.
+Сетевые ядра — внешние неизменённые исполняемые файлы. sing-box и Xray-core находятся в `cores/<имя>/<версия>/` либо задаются абсолютными путями. Системный TUN реализован через Wintun и минимальную привилегированную службу Windows; терминальный интерфейс и вся бизнес-логика работают без повышенных прав.
 
-The design is deliberately restrained: ASCII identity, functional screens, no decorative animation and no synthetic data. When a metric or capability is unavailable, VRT reports `N/A` or an explicit error.
+Оформление намеренно сдержанное: ASCII-идентичность, функциональные экраны, без декоративной анимации и синтетических данных. Если метрика или возможность недоступны, VRT показывает `Н/Д` либо явную ошибку.
 
-## Features
+## Возможности
 
-| Area | What VRT Connect does |
+| Область | Что делает VRT Connect |
 | --- | --- |
-| Native client | Rust workspace, single `vrt.exe`, no runtime or webview dependency |
-| Terminal UI | Ratatui interface with seven screens, keyboard and mouse, `F1` shortcut help |
-| Network cores | sing-box and Xray-core orchestration, health tracking, graceful shutdown |
-| System-wide TUN | Wintun adapter owned by the VRT Windows service, transactional routes and DNS, rollback on exit or crash |
-| Split tunneling | Per-application `DIRECT`, `TUNNEL` and `BLOCK` actions, include or exclude mode, exact executable paths |
-| Subscription import | VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and TUIC URIs; base64 lists; Xray JSON; sing-box JSON; Clash/Mihomo YAML; plain lists |
-| Traffic monitoring | Real-time counters, active connections, memory, uptime and TCP latency where the core exposes them |
-| Themes | Seven built-in palettes, plus user themes from JSON |
-| Localization | English and Russian interface, switchable in Settings |
-| CLI | Import, subscribe, refresh, profiles, run, split validation, route and process diagnostics, TUN preflight; `--json` output without credentials |
+| Нативный клиент | Rust-workspace, один `vrt.exe`, без внешней среды выполнения и webview |
+| Терминальный интерфейс | Ratatui, семь экранов, клавиатура и мышь, справка по `F1` |
+| Сетевые ядра | Оркестрация sing-box и Xray-core, контроль состояния, корректная остановка |
+| Системный TUN | Адаптер Wintun под управлением службы VRT, транзакционные маршруты и DNS, откат при выходе и сбое |
+| Раздельное туннелирование | Действия `DIRECT`, `TUNNEL` и `BLOCK` по приложениям, режимы include и exclude, точные пути к EXE |
+| Импорт подписок | URI VLESS, VMess, Trojan, Shadowsocks, Hysteria2 и TUIC; base64-списки; Xray JSON; sing-box JSON; Clash/Mihomo YAML; обычные списки |
+| Мониторинг трафика | Счётчики в реальном времени, активные соединения, память, uptime и задержка TCP там, где ядро их отдаёт |
+| Темы | Семь встроенных палитр и пользовательские темы в JSON |
+| Локализация | Английский и русский интерфейс, переключается в настройках |
+| CLI | Импорт, подписки, обновление, профили, запуск, проверка split, диагностика маршрутов и процессов, preflight TUN; `--json` без секретов |
 
-### Protocols
+### Протоколы
 
-The profile model covers VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS5, HTTP and WireGuard, with TLS, REALITY, WebSocket, gRPC, XHTTP, HTTPUpgrade and TCP transports.
+Модель профилей поддерживает VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS5, HTTP и WireGuard, а также TLS, REALITY, WebSocket, gRPC, XHTTP, HTTPUpgrade и TCP.
 
-- **sing-box** handles every protocol in the model and is the only core used for TUN and split tunneling.
-- **Xray-core** handles VLESS, VMess, Trojan, Shadowsocks, SOCKS5 and HTTP in local proxy mode. Hysteria2, TUIC, WireGuard and QUIC transport are sing-box only.
+- **sing-box** поддерживает все протоколы модели и остаётся единственным ядром для TUN и раздельного туннелирования.
+- **Xray-core** обслуживает VLESS, VMess, Trojan, Shadowsocks, SOCKS5 и HTTP в режиме локального прокси. Hysteria2, TUIC, WireGuard и транспорт QUIC доступны только через sing-box.
 
-**Verified in this alpha:** VLESS and Hysteria2 against real servers. Automated tests exercise real sing-box and Xray binaries on loopback. Other protocols are implemented in the import and configuration layer but have not received the same live verification. Treat them as alpha functionality and validate your own profiles.
+**Проверено в этой альфе:** VLESS и Hysteria2 на реальных серверах. Автотесты запускают настоящие sing-box и Xray на loopback. Остальные протоколы реализованы в импорте и генерации конфигурации, но не прошли такую же проверку вживую. Считайте их альфа-функциональностью и проверяйте собственные профили.
 
-### Traffic and metrics
+### Трафик и метрики
 
-sing-box exposes metrics through its Clash API; Xray uses its stats API. Counters, active connections, memory and per-connection detail therefore depend on the selected core and session. VRT never fills missing values with invented numbers: unavailable data renders as `N/A`, and unavailable connections lists stay empty with an explicit notice. TCP latency is the result of the last requested probe.
+sing-box отдаёт метрики через Clash API, Xray — через stats API. Поэтому счётчики, активные соединения, память и детализация зависят от выбранного ядра и сеанса. VRT не подставляет выдуманные значения: недоступные данные отображаются как `Н/Д`, пустой список соединений сопровождается явным сообщением. Задержка TCP — результат последнего запрошенного замера.
 
-### Themes and localization
+### Темы и локализация
 
-Built-in themes: `VRT Default` (brand teal `#52D8C5`), `CRT Phosphor`, `Morpheus`, `Blackhole`, `Violet`, `Amber` and `Monochrome`. User themes are JSON files under `%LOCALAPPDATA%\VRTConnect\themes\`; an invalid theme falls back to the default without changing the active selection silently.
+Встроенные темы: `VRT Default` (фирменная бирюза `#52D8C5`), `CRT Phosphor`, `Morpheus`, `Blackhole`, `Violet`, `Amber` и `Monochrome`. Пользовательские темы — JSON-файлы в `%LOCALAPPDATA%\VRTConnect\themes\`; некорректная тема откатывается к стандартной, не меняя активный выбор незаметно.
 
-The interface ships in English and Russian. All user-facing strings live in the translation tables.
+Интерфейс поставляется на английском и русском языках. Все пользовательские строки вынесены в таблицы переводов.
 
-## Requirements
+## Требования
 
-- Windows 11 x64, version 22H2 or newer.
-- For TUN and split tunneling: administrator rights once, to install the `VRTConnectTunnel` service, plus the signed Wintun driver loaded by sing-box.
-- For local proxy mode: no administrator rights.
-- Official sing-box or Xray-core binaries. The release archive already contains verified copies.
+- Windows 11 x64, версия 22H2 или новее.
+- Для TUN и раздельного туннелирования: права администратора один раз для установки службы `VRTConnectTunnel`, а также подписанный драйвер Wintun, который загружает sing-box.
+- Для режима локального прокси: права администратора не нужны.
+- Официальные бинарники sing-box или Xray-core. В релизном архиве уже лежат проверенные копии.
 
-## Installation
+## Установка
 
-### Release archive
+### Релизный архив
 
-1. Download `vrt-0.1.0-alpha.1-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).
-2. Verify the archive:
+1. Скачайте `vrt-0.1.0-alpha.1-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).
+2. Проверьте архив:
 
    ```powershell
    Get-FileHash .\vrt-0.1.0-alpha.1-windows-x64.zip -Algorithm SHA256
    ```
 
-   The hash must match the value in `SHA256SUMS.txt`.
+   Хеш должен совпасть со значением в `SHA256SUMS.txt`.
 
-3. Extract the archive to a directory you control, for example `C:\VRTConnect`.
-4. Run `vrt.exe` from that directory.
+3. Распакуйте архив в каталог, который вы контролируете, например `C:\VRTConnect`.
+4. Запустите `vrt.exe` из этого каталога.
 
-The archive layout is:
+Состав архива:
 
 ```text
 vrt-0.1.0-alpha.1-windows-x64\
@@ -97,16 +99,16 @@ vrt-0.1.0-alpha.1-windows-x64\
   scripts\Install-VrtTunService.ps1
   docs\
   licenses\
-  README.md  README.ru.md  CHANGELOG.md  SECURITY.md
+  README.md  README.en.md  CHANGELOG.md  SECURITY.md
   LICENSE  THIRD-PARTY-NOTICES.md
   SHA256SUMS.txt
 ```
 
-The alpha binaries are not Authenticode-signed. Windows SmartScreen may warn about an unknown publisher. Verify the SHA-256 before running.
+Бинарники альфы не подписаны Authenticode. Windows SmartScreen может предупредить о неизвестном издателе. Перед запуском проверьте SHA-256.
 
-### Install the TUN service (optional, once)
+### Установка службы TUN (необязательно, один раз)
 
-Local proxy mode works without elevation. Full TUN and split tunneling require the service. Open an elevated PowerShell in the extracted directory:
+Режим локального прокси работает без повышения прав. Полный TUN и раздельное туннелирование требуют службу. Откройте PowerShell от имени администратора в распакованном каталоге:
 
 ```powershell
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -118,68 +120,68 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   -OwnerSid $sid
 ```
 
-The installer validates both hashes, creates `C:\Program Files\VRT Connect Service` with an administrator/SYSTEM-only ACL, installs the service and starts it. The TUI later starts the service through SCM when needed; it does not execute arbitrary commands through the service.
+Установщик проверяет оба хеша, создаёт `C:\Program Files\VRT Connect Service` с ACL только для администраторов и SYSTEM, регистрирует и запускает службу. Позже TUI запускает службу через SCM; произвольные команды через службу не передаются.
 
-## Quick start
+## Быстрый старт
 
-1. Start `vrt.exe`. The Ratatui interface opens on the Dashboard.
-2. Open **Subscriptions**, press `A`, and paste an HTTP or HTTPS subscription URL. The URL is masked in the interface and never written to logs. Alternatively import a local file with `vrt import <file>`.
-3. Open **Profiles** and press `Enter` on a server.
-4. Return to **Dashboard** and press `Enter` or `C` to connect. On Windows the TUI defaults to full TUN; press `M` to switch to explicit local proxy mode.
-5. Press `D` to disconnect. VRT removes only its own adapter, routes and DNS entries.
+1. Запустите `vrt.exe`. Откроется интерфейс Ratatui на экране обзора.
+2. Перейдите в **Подписки**, нажмите `A` и вставьте HTTP- или HTTPS-адрес подписки. URL маскируется в интерфейсе и не попадает в журналы. Локальный файл можно импортировать командой `vrt import <файл>`.
+3. Откройте **Профили** и нажмите `Enter` на нужном сервере.
+4. Вернитесь в **Обзор** и нажмите `Enter` или `C` для подключения. В Windows TUI по умолчанию использует полный TUN; клавиша `M` переключает явный режим локального прокси.
+5. Нажмите `D` для отключения. VRT удаляет только собственные адаптер, маршруты и записи DNS.
 
-Local mode listens on `127.0.0.1:2080` (SOCKS) and `127.0.0.1:2081` (HTTP). Ports, DNS mode, IPv6, MTU, theme and language are configurable in **Settings**. VRT does not change the Windows system proxy automatically in this alpha.
+Локальный режим слушает `127.0.0.1:2080` (SOCKS) и `127.0.0.1:2081` (HTTP). Порты, режим DNS, IPv6, MTU, тема и язык настраиваются в разделе **Настройки**. В этой альфе VRT не меняет системный прокси Windows автоматически.
 
 ## CLI
 
 ```text
-vrt                         Interactive TUI
-vrt import <file>           Import profiles from a local subscription file
-vrt subscribe               Read a subscription URL from stdin and save it
-vrt refresh <id>            Refresh a subscription, keeping the last good copy on error
-vrt profiles [--json]       List stored profiles and selection numbers
+vrt                         Интерактивный TUI
+vrt import <файл>           Импорт профилей из локального файла подписки
+vrt subscribe               Чтение URL подписки из stdin и сохранение
+vrt refresh <id>            Обновление подписки с сохранением последней рабочей копии при ошибке
+vrt profiles [--json]       Список сохранённых профилей и номеров выбора
 vrt run <n> [--tun] [--route <ip>]...
-                            Run a profile until Ctrl+C
-vrt check-split <n>         Validate split configuration with sing-box check
-vrt routes [<ip>|--all]     Inspect the Windows route table or best interface
-vrt apps                    List running applications visible to VRT
-vrt app-tree <pid>          Show verifiable Windows process ancestry
-vrt tun-preflight           Read network preflight diagnostics from the service
+                            Запуск профиля до Ctrl+C
+vrt check-split <n>         Проверка split-конфигурации командой sing-box check
+vrt routes [<ip>|--all]     Таблица маршрутов Windows или лучший интерфейс для адреса
+vrt apps                    Список запущенных приложений, видимых VRT
+vrt app-tree <pid>          Проверяемая цепочка процессов Windows
+vrt tun-preflight           Сетевая диагностика от службы
 ```
 
-Global options: `--data-dir <path>` selects an alternate storage root; `--json` emits one machine-readable object per event. JSON output is redacted and never contains UUIDs, passwords, tokens, private keys or subscription URLs.
+Глобальные параметры: `--data-dir <путь>` выбирает другой каталог хранения; `--json` выводит по одному машиночитаемому объекту на событие. JSON-вывод очищается от UUID, паролей, токенов, закрытых ключей и URL подписок.
 
-## Split tunneling
+## Раздельное туннелирование
 
-Split rules are evaluated in order and match the full path of the executable that owns the socket:
+Правила проверяются по порядку и сопоставляются с полным путём исполняемого файла, которому принадлежит сокет:
 
-- `DIRECT` sends matching traffic outside the tunnel.
-- `TUNNEL` sends matching traffic through the active profile.
-- `BLOCK` rejects matching traffic.
+- `DIRECT` направляет совпавший трафик вне туннеля.
+- `TUNNEL` направляет совпавший трафик через активный профиль.
+- `BLOCK` отклоняет совпавший трафик.
 
-`Tunnel by default` (exclude) sends unmatched traffic through the VPN. `Tunnel matches only` (include) sends unmatched traffic directly. Rules require TUN mode and a drive-qualified `.exe` path; a bare image name never matches.
+`VPN по умолчанию` (exclude) отправляет остальной трафик через VPN. `VPN для выбранных приложений` (include) отправляет остальной трафик напрямую. Правила требуют режима TUN и пути к `.exe` с буквой диска; одно имя образа никогда не сопоставляется.
 
-**Known limitation:** parent-process matching is not implemented. sing-box matches the socket owner's image path and has no parent-chain predicate. VRT rejects rules with `include_children` instead of pretending to support them. A shared runtime such as `java.exe` or `javaw.exe` cannot be safely routed as a Minecraft descendant with this backend; use exact executable paths and expect the limitation.
+**Известное ограничение:** сопоставление по родительскому процессу не реализовано. sing-box сравнивает путь образа владельца сокета и не принимает условие по цепочке родителей. VRT отклоняет правила с `include_children`, а не имитирует их поддержку. Общая среда выполнения вроде `java.exe` или `javaw.exe` не может безопасно направляться как потомок Minecraft с этим бэкендом; используйте точные пути к EXE и учитывайте ограничение.
 
-## Security model
+## Модель безопасности
 
-- The TUI, CLI, parsers and configuration logic run unprivileged.
-- Privileged operations go through the `VRTConnectTunnel` Windows service over a typed, size-limited named pipe. Remote clients are rejected. The service never accepts commands or executable paths from the client.
-- Core configurations containing secrets are passed to sing-box or Xray over stdin after the process is placed in a Job Object. Temporary profile files are not written for managed launches.
-- Profiles that disable TLS certificate verification are rejected.
-- Routes and DNS changes are journaled, bound to the created adapter and removed on disconnect, service crash or watchdog rollback. Other VPN clients' adapters and routes are not touched.
-- Full TUN installs temporary WFP filters that block DNS outside Wintun, then removes them when the session ends. VRT verifies both address-space halves of each enabled family before activating DNS.
-- UUIDs, passwords, subscription tokens and private keys are redacted at serialization boundaries and never included in default JSON output.
-- Subscription fetches send the `VRTConnect/<version>` user agent and, only to the subscription origin, a stable random installation identifier in the `x-hwid` header for Remnawave-compatible panels. The identifier is stored under `secrets/` and is not sent after an origin change.
+- TUI, CLI, парсеры и логика настроек работают без повышенных прав.
+- Привилегированные операции выполняет служба `VRTConnectTunnel` через типизированный именованный канал с ограничением размера. Удалённые клиенты отклоняются. Служба не принимает команды или пути к исполняемым файлам от клиента.
+- Конфигурации ядер с секретами передаются sing-box или Xray через stdin после включения процесса в Job Object. Для управляемых запусков временные файлы профилей не создаются.
+- Профили, отключающие проверку TLS-сертификата, отклоняются.
+- Изменения маршрутов и DNS журналируются, привязываются к созданному адаптеру и удаляются при отключении, сбое службы или откате watchdog. Адаптеры и маршруты других VPN-клиентов не затрагиваются.
+- Полный TUN ставит временные фильтры WFP, блокирующие DNS вне Wintun, и удаляет их при завершении сеанса. Перед активацией DNS VRT проверяет обе половины адресного пространства каждого включённого семейства.
+- UUID, пароли, токены подписок и закрытые ключи очищаются на границах сериализации и не попадают в стандартный JSON-вывод.
+- При загрузке подписки отправляются user agent `VRTConnect/<версия>` и, только на origin подписки, стабильный случайный идентификатор установки в заголовке `x-hwid` для панелей, совместимых с Remnawave. Идентификатор хранится в `secrets/` и не передаётся после смены origin.
 
-The general kill switch is **not implemented**. Enabling it returns an explicit error; VRT does not simulate one.
+Общий kill switch **не реализован**. Его включение возвращает явную ошибку; VRT не имитирует защиту.
 
-## Build from source
+## Сборка из исходников
 
-Prerequisites:
+Требования:
 
-- Rust 1.85 or newer with the MSVC toolchain (tested with Rust 1.100).
-- Visual Studio Build Tools 2022 with the C++ workload and Windows 11 SDK.
+- Rust 1.85 или новее с toolchain MSVC (проверено на Rust 1.100).
+- Visual Studio Build Tools 2022 с рабочей нагрузкой C++ и Windows 11 SDK.
 - Windows 11 x64.
 
 ```powershell
@@ -191,14 +193,14 @@ cargo test --workspace
 cargo build --release
 ```
 
-The binary is written to `target\release\vrt.exe`. Place official core binaries under `cores\sing-box\<version>\sing-box.exe` and `cores\xray\<version>\xray.exe`, or set absolute paths in `config.json`.
+Бинарник появится в `target\release\vrt.exe`. Официальные ядра размещаются в `cores\sing-box\<версия>\sing-box.exe` и `cores\xray\<версия>\xray.exe`, либо задаются абсолютными путями в `config.json`.
 
-Official core sources: [SagerNet/sing-box](https://github.com/SagerNet/sing-box/releases) and [XTLS/Xray-core](https://github.com/XTLS/Xray-core/releases). Verify each download against the publisher's SHA-256 before use. Tests that change Windows routes are marked `#[ignore]` and require explicit opt-in under an elevated watchdog.
+Официальные источники ядер: [SagerNet/sing-box](https://github.com/SagerNet/sing-box/releases) и [XTLS/Xray-core](https://github.com/XTLS/Xray-core/releases). Перед использованием сверяйте SHA-256 с публикацией издателя. Тесты, меняющие маршруты Windows, помечены `#[ignore]` и запускаются только явно под привилегированным watchdog.
 
-## Uninstall
+## Удаление
 
-1. Disconnect any active session and exit the TUI.
-2. In an elevated PowerShell, stop and delete the service, then remove its directory:
+1. Отключите активный сеанс и закройте TUI.
+2. В PowerShell от имени администратора остановите и удалите службу, затем удалите её каталог:
 
    ```powershell
    Stop-Service -Name VRTConnectTunnel -ErrorAction SilentlyContinue
@@ -206,50 +208,52 @@ Official core sources: [SagerNet/sing-box](https://github.com/SagerNet/sing-box/
    Remove-Item 'C:\Program Files\VRT Connect Service' -Recurse -Force
    ```
 
-3. Remove local data and the extracted application:
+3. Удалите локальные данные и распакованное приложение:
 
    ```powershell
    Remove-Item "$env:LOCALAPPDATA\VRTConnect" -Recurse -Force
    Remove-Item 'C:\VRTConnect' -Recurse -Force
    ```
 
-If the service is removed while a TUN session is still active, Windows may retain temporary routes. Always disconnect first.
+Если удалить службу при активном TUN, Windows может сохранить временные маршруты. Всегда сначала отключайтесь.
 
-## Alpha limitations
+<a id="alpha-limitations"></a>
 
-- **No parent-process routing.** `include_children` rules are rejected. Shared Java runtimes cannot be isolated as Minecraft children.
-- **No general kill switch.** The request returns an explicit error; there is no fake indicator.
-- **No automatic system proxy configuration.** Local mode requires configuring applications manually.
-- **TUN is sing-box only.** Xray is used for local proxy profiles.
-- **Script-based service installation.** There is no MSI or GUI installer in this alpha.
-- **Competing VPNs limit full TUN.** If another product owns or intercepts the default route, VRT refuses full TUN rather than overwriting it. Verification on such hosts remains partial.
-- **Metrics depend on the core.** Missing values are `N/A`; Xray exposes fewer details than sing-box.
-- **Windows 11 x64 only.** The architecture keeps platform-independent crates separate, but no Linux backend ships yet.
-- **Unsigned binaries.** Verify hashes and expect SmartScreen warnings.
-- **Alpha stability.** Configuration schema and CLI output may change before 1.0.
-- **Not independently audited.** Use at your own risk and comply with your provider's terms and local law.
+## Ограничения альфы
 
-The living roadmap and verification notes are in [docs/ROADMAP.md](docs/ROADMAP.md), [docs/OFFLINE-TEST.md](docs/OFFLINE-TEST.md) and [docs/DEFENDER-2026-11-27.md](docs/DEFENDER-2026-11-27.md).
+- **Нет маршрутизации по родительскому процессу.** Правила `include_children` отклоняются. Общие среды Java нельзя изолировать как дочерние процессы Minecraft.
+- **Нет общего kill switch.** Запрос возвращает явную ошибку; ложного индикатора нет.
+- **Нет автоматической настройки системного прокси.** В локальном режиме приложения настраиваются вручную.
+- **TUN работает только через sing-box.** Xray используется для профилей локального прокси.
+- **Установка службы скриптом.** MSI или графического установщика в альфе нет.
+- **Другие VPN ограничивают полный TUN.** Если другой продукт владеет или перехватывает маршрут по умолчанию, VRT отказывается запускать полный TUN, а не перезаписывает его. Проверка на таких машинах остаётся частичной.
+- **Метрики зависят от ядра.** Отсутствующие значения — `Н/Д`; Xray отдаёт меньше деталей, чем sing-box.
+- **Только Windows 11 x64.** Архитектура разделяет платформенно-независимые crate, но бэкенда Linux пока нет.
+- **Неподписанные бинарники.** Проверяйте хеши и ожидайте предупреждения SmartScreen.
+- **Нестабильность альфы.** Схема конфигурации и вывод CLI могут измениться до 1.0.
+- **Нет независимого аудита.** Используйте на свой риск и соблюдайте условия провайдера и местный закон.
 
-## Documentation
+Актуальный план и заметки о проверках: [docs/ROADMAP.md](docs/ROADMAP.md), [docs/OFFLINE-TEST.md](docs/OFFLINE-TEST.md) и [docs/DEFENDER-2026-11-27.md](docs/DEFENDER-2026-11-27.md).
 
-- [Architecture and contributor rules](AGENTS.md)
-- [Design system](docs/DESIGN-SYSTEM.md)
-- [Roadmap and verification status](docs/ROADMAP.md)
-- [Offline TUN test procedure](docs/OFFLINE-TEST.md)
-- [Defender false-positive review](docs/DEFENDER-2026-11-27.md)
-- [Third-party components](THIRD-PARTY-NOTICES.md)
-- [Rust dependency inventory](docs/DEPENDENCIES.md)
-- [Security policy](SECURITY.md)
-- [Changelog](CHANGELOG.md)
-- [Русская документация](README.ru.md)
+## Документация
 
-## License
+- [Архитектура и правила для контрибьюторов](AGENTS.md)
+- [Дизайн-система](docs/DESIGN-SYSTEM.md)
+- [План и состояние проверок](docs/ROADMAP.md)
+- [Процедура автономного теста TUN](docs/OFFLINE-TEST.md)
+- [Разбор ложных срабатываний Defender](docs/DEFENDER-2026-11-27.md)
+- [Сторонние компоненты](THIRD-PARTY-NOTICES.md)
+- [Список зависимостей Rust](docs/DEPENDENCIES.md)
+- [Политика безопасности](SECURITY.md)
+- [История изменений](CHANGELOG.md)
+- [English documentation](README.en.md)
+
+## Лицензия
 
 Copyright (C) 2026 **Vector Runtime Technologies**.
 
-VRT Connect is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+VRT Connect — свободное программное обеспечение: вы можете распространять и изменять его на условиях GNU General Public License, опубликованной Free Software Foundation, версии 3 или любой более поздней версии. Текст лицензии — в файле [LICENSE](LICENSE).
 
-The release archive also contains unmodified third-party binaries under their own licenses. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Релизный архив также содержит неизменённые сторонние бинарники под их собственными лицензиями. Подробности — в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-VRT Connect is an independent project. It is not affiliated with or endorsed by SagerNet, the sing-box project, XTLS, Xray-core, WireGuard LLC or the Wintun project. Users are responsible for lawful use and for complying with their VPN provider's terms.
+VRT Connect — независимый проект. Он не связан с SagerNet, проектом sing-box, XTLS, Xray-core, WireGuard LLC или проектом Wintun и не одобрен ими. Пользователь отвечает за законное использование и соблюдение условий своего VPN-провайдера.
