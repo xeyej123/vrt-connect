@@ -1,0 +1,6 @@
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@nl.example.com:443?type=tcp&security=reality&pbk=jNXHt1yRo0vDEVnSJ1oLHqRZmUgPfhKQW0dOOaVWTiE&sid=a1b2c3d4&sni=www.microsoft.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%B3%F0%9F%87%B1%20Netherlands%20Reality
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@de.example.com:8443?type=ws&security=tls&path=%2Fwebsocket&host=de.example.com&sni=de.example.com#%F0%9F%87%A9%F0%9F%87%AA%20Germany%20WS
+trojan://tr0janP%40ss@fr.example.com:443?sni=fr.example.com#%F0%9F%87%AB%F0%9F%87%B7%20France
+ss://YWVzLTI1Ni1nY206c3NQYXNzMTIz@uk.example.com:8388#%F0%9F%87%AC%F0%9F%87%A7%20UK%20SS
+hysteria2://hy2pass@us.example.com:443?sni=us.example.com&obfs=salamander&obfs-password=salpass#%F0%9F%87%BA%F0%9F%87%B8%20USA%20HY2
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:tuicpass@jp.example.com:443?congestion_control=bbr&udp_relay_mode=native&sni=jp.example.com&alpn=h3#%F0%9F%87%AF%F0%9F%87%B5%20Japan%20TUIC

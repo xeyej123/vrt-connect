@@ -1,0 +1,52 @@
+# Build output
+/target
+/cores
+*.exe
+*.dll
+*.pdb
+*.rlib
+*.rmeta
+
+# Local VRT runtime data and secrets (never commit)
+/config.json
+/subscriptions/
+/secrets/
+/themes/
+/logs/
+/state/
+*.log
+*.etl
+*.pcap
+*.pcapng
+*.db
+*.sqlite
+*.sqlite3
+
+# Internal handoff and local notes
+/HANDOFF.md
+/notes/
+*.local.md
+
+# Environment and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+
+# Editors and OS metadata
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Rust scratch files
+**/*.rs.bk

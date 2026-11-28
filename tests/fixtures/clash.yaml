@@ -1,0 +1,50 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+proxies:
+  - name: "NL VLESS Reality"
+    type: vless
+    server: nl.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    network: tcp
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: jNXHt1yRo0vDEVnSJ1oLHqRZmUgPfhKQW0dOOaVWTiE
+      short-id: a1b2c3d4
+  - name: "DE VMess WS"
+    type: vmess
+    server: de.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    alterId: 0
+    cipher: auto
+    network: ws
+    tls: true
+    ws-opts:
+      path: /vm
+      headers:
+        Host: de.example.com
+  - name: "UK SS"
+    type: ss
+    server: uk.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: ssPass123
+  - name: "US HY2"
+    type: hysteria2
+    server: us.example.com
+    port: 443
+    password: hy2pass
+    sni: us.example.com
+    obfs: salamander
+    obfs-password: salpass
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: ["NL VLESS Reality", "DE VMess WS", "UK SS", "US HY2"]
+rules:
+  - MATCH,PROXY

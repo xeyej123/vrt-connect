@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to VRT Connect are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
+
+## [0.1.0-alpha.1] - 2026-11-29
+
+First public alpha release of VRT Connect by Vector Runtime Technologies.
+
+### Added
+
+- Native Rust workspace with shared configuration, themes, protocol models, subscription import, core orchestration, Windows networking and Ratatui frontend.
+- Seven-screen terminal interface: Dashboard, Profiles, Subscriptions, Split tunneling, Connections, Logs and Settings, with keyboard and mouse navigation, `F1` help, English and Russian localization.
+- sing-box and Xray-core discovery, configuration generation, validation over stdin, process lifecycle and metrics integration.
+- System-wide TUN through Wintun and the `VRTConnectTunnel` Windows service, with typed named-pipe IPC, transactional route/DNS changes and rollback on disconnect or crash.
+- Per-application split tunneling with `DIRECT`, `TUNNEL` and `BLOCK` actions, include/exclude modes and full executable path matching.
+- Subscription import for URI links, base64 lists, Xray JSON, sing-box JSON, Clash/Mihomo YAML and plain lists, including `subscription-userinfo` metadata, deduplication and last-good caching.
+- Real-time traffic counters, active connections, memory, uptime and TCP latency probes where the selected core exposes them.
+- Seven built-in themes and user themes loaded from JSON.
+- CLI commands: `import`, `subscribe`, `refresh`, `profiles`, `run`, `check-split`, `routes`, `apps`, `app-tree` and `tun-preflight`, with redacted `--json` output.
+- Windows x64 release archive containing the application, verified sing-box 1.14.5 and Xray-core 26.11.9 binaries, geo data, service installer, licenses and SHA-256 checksums.
+- Documentation: English and Russian README, security policy, third-party notices, dependency inventory and verification reports.
+
+### Security
+
+- Unprivileged client with a minimal privileged service and a fixed, typed request API.
+- Core configurations containing credentials are passed over stdin; managed launches do not write temporary profile files.
+- Profiles that disable TLS certificate verification are rejected.
+- Secrets are redacted at serialization boundaries and excluded from default JSON output.
+- The service directory is restricted to Administrators and SYSTEM, and the installer validates SHA-256 for both executables.
+- Full TUN installs a temporary WFP DNS guard outside Wintun and verifies both halves of each enabled address family before activating DNS.
+- General kill switch requests return an explicit "not implemented" error rather than a simulated state.
+
+### Known limitations
+
+- Parent-process routing is not implemented; `include_children` rules are rejected. Shared `java.exe`/`javaw.exe` runtimes cannot be isolated safely.
+- The general kill switch is not implemented.
+- Windows system proxy configuration is manual; only local SOCKS/HTTP mode is provided.
+- Full TUN and split tunneling require sing-box. Xray runs in local proxy mode only.
+- Service installation is script-based; no MSI installer is included.
+- Full TUN cannot start when another VPN owns or intercepts the default route.
+- Xray exposes fewer metrics than sing-box; unavailable values render as `N/A`.
+- Windows 11 x64 only; no Linux backend yet.
+- Binaries are not Authenticode-signed and the project has not undergone an independent security audit.

@@ -1,0 +1,15 @@
+{
+  "remarks": "Test Xray Subscription",
+  "log": {"loglevel": "warning"},
+  "inbounds": [{"port": 10808, "protocol": "socks", "settings": {"udp": true}}],
+  "outbounds": [
+    {
+      "tag": "proxy",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "nl.example.com", "port": 443, "users": [{"id": "b831381d-6324-4d53-ad4f-8cda48b30811", "flow": "xtls-rprx-vision", "encryption": "none"}]}]},
+      "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {"publicKey": "jNXHt1yRo0vDEVnSJ1oLHqRZmUgPfhKQW0dOOaVWTiE", "shortId": "a1b2c3d4", "serverName": "www.microsoft.com", "fingerprint": "chrome"}}
+    },
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "block", "protocol": "blackhole"}
+  ]
+}

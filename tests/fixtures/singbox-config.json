@@ -1,0 +1,12 @@
+{
+  "log": {"level": "info"},
+  "outbounds": [
+    {"type": "vless", "tag": "NL Reality", "server": "nl.example.com", "server_port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "flow": "xtls-rprx-vision",
+     "tls": {"enabled": true, "server_name": "www.microsoft.com", "utls": {"enabled": true, "fingerprint": "chrome"},
+             "reality": {"enabled": true, "public_key": "jNXHt1yRo0vDEVnSJ1oLHqRZmUgPfhKQW0dOOaVWTiE", "short_id": "a1b2c3d4"}}},
+    {"type": "hysteria2", "tag": "US HY2", "server": "us.example.com", "server_port": 443, "password": "hy2pass",
+     "obfs": {"type": "salamander", "password": "salpass"},
+     "tls": {"enabled": true, "server_name": "us.example.com"}},
+    {"type": "direct", "tag": "direct"}
+  ]
+}
