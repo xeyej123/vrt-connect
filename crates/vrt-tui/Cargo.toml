@@ -1,0 +1,21 @@
+[package]
+name = "vrt-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+chrono.workspace = true
+futures-util = "0.3"
+ratatui.workspace = true
+tokio.workspace = true
+vrt-config.workspace = true
+vrt-core.workspace = true
+vrt-network-windows.workspace = true
+vrt-protocols.workspace = true
+vrt-themes.workspace = true
+vrt-subscriptions.workspace = true
+unicode-width.workspace = true

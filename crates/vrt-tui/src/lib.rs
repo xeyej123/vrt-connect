@@ -1,0 +1,346 @@
+mod app;
+mod i18n;
+mod view;
+
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+use crossterm::{
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+        MouseEventKind,
+    },
+    execute,
+};
+use futures_util::StreamExt;
+use ratatui::DefaultTerminal;
+use vrt_config::{AppSettings, Storage};
+use vrt_core::CoreManager;
+use vrt_subscriptions::SubscriptionStore;
+
+use app::{App, Dialog, Picker};
+use view::{Hits, Target};
+
+pub async fn run(
+    manager: CoreManager,
+    settings: AppSettings,
+    store: SubscriptionStore,
+    storage: Storage,
+) -> io::Result<()> {
+    let mut app = App::new(manager, settings, store, storage);
+    let mut terminal = ratatui::try_init()?;
+    let configured = execute!(
+        terminal.backend_mut(),
+        EnableMouseCapture,
+        EnableBracketedPaste
+    );
+    let result = match configured {
+        Ok(()) => interact(&mut terminal, &mut app).await,
+        Err(error) => Err(error),
+    };
+    let mouse = execute!(
+        terminal.backend_mut(),
+        DisableBracketedPaste,
+        DisableMouseCapture
+    );
+    let restored = ratatui::try_restore();
+    let stopped = app.shutdown().await;
+    result.and(mouse).and(restored).and(stopped)
+}
+
+async fn interact(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
+    let mut events = EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(150));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_click = None;
+    while !app.quit {
+        let mut hits = Hits::default();
+        terminal.draw(|frame| hits = view::draw(frame, app))?;
+        tokio::select! {
+            _ = tick.tick() => app.tick().await,
+            event = events.next() => match event {
+                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press
+                    || key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Backspace) => app.key(key),
+                Some(Ok(Event::Paste(text))) => app.paste(&text),
+                Some(Ok(Event::Mouse(event))) => mouse(app, &hits, event, &mut last_click),
+                Some(Ok(_)) => {},
+                Some(Err(error)) => return Err(error),
+                None => break,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn mouse(
+    app: &mut App,
+    hits: &Hits,
+    event: MouseEvent,
+    last_click: &mut Option<(u16, u16, Instant)>,
+) {
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    match event.kind {
+        MouseEventKind::ScrollUp => app.move_row(-3),
+        MouseEventKind::ScrollDown => app.move_row(3),
+        MouseEventKind::Down(MouseButton::Left) => {
+            let now = Instant::now();
+            let pos = (event.column, event.row);
+            let double = last_click.is_some_and(|(x, y, at)| {
+                (x, y) == pos && now.duration_since(at) < Duration::from_millis(400)
+            });
+            *last_click = Some((pos.0, pos.1, now));
+            match hits.at(pos.0, pos.1) {
+                Some(Target::Page(page)) => app.set_page(page),
+                Some(Target::Connect) => app.connect(),
+                Some(Target::Disconnect) => app.disconnect(),
+                Some(Target::Accept) => app.key(key(KeyCode::Enter)),
+                Some(Target::Cancel) => app.key(key(KeyCode::Esc)),
+                Some(Target::Row(row)) => {
+                    app.tables[app.page.index()].select(Some(row));
+                    if double {
+                        app.key(key(KeyCode::Enter));
+                    }
+                }
+                Some(Target::DialogRow(row)) => {
+                    if let Some(Dialog::Picker(
+                        Picker::Files { table, .. } | Picker::Processes { table, .. },
+                    )) = &mut app.dialog
+                    {
+                        table.select(Some(row));
+                        if double {
+                            app.key(key(KeyCode::Enter));
+                        }
+                    }
+                }
+                None => {}
+            }
+            if double {
+                *last_click = None;
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{Confirm, InputKind, Page, Setting},
+        i18n::Text,
+    };
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+    use std::{
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use vrt_config::Language;
+
+    struct Scratch {
+        root: PathBuf,
+        parent: PathBuf,
+    }
+    impl Scratch {
+        fn create() -> Self {
+            let parent = std::env::temp_dir().canonicalize().unwrap();
+            let id = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = parent.join(format!("vrt-tui-{}-{id}", std::process::id()));
+            std::fs::create_dir(&root).unwrap();
+            Self { root, parent }
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if let Ok(path) = self.root.canonicalize()
+                && path.parent() == Some(self.parent.as_path())
+            {
+                let _ = std::fs::remove_dir_all(path);
+            }
+        }
+    }
+
+    fn draw_text(app: &mut App, w: u16, h: u16) -> (String, Color) {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|frame| {
+                view::draw(frame, app);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let text = buffer
+            .content
+            .chunks(w as usize)
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (text, buffer.content[0].bg)
+    }
+
+    fn fixture(scratch: &Scratch) -> (App, Storage) {
+        let storage = Storage::open_at(scratch.root.clone()).unwrap();
+        let mut store = SubscriptionStore::open(&storage.subscriptions_dir()).unwrap();
+        store.import_text(
+            "Workstations",
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@server.example:443?security=tls#North%20relay",
+        ).unwrap();
+        let manager = CoreManager::new(None, None, storage.state_dir());
+        (
+            App::new(manager, AppSettings::default(), store, storage.clone()),
+            storage,
+        )
+    }
+
+    #[test]
+    fn seven_screens_render_with_localization_and_masked_input() {
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        for language in [Language::En, Language::Ru] {
+            app.settings.language = language;
+            for size in [(38, 12), (72, 22), (118, 30)] {
+                for page in Page::ALL {
+                    app.set_page(page);
+                    let (image, bg) = draw_text(&mut app, size.0, size.1);
+                    assert!(image.contains(app.t(page.title())), "{image}");
+                    assert_eq!(bg, Color::Rgb(7, 8, 9));
+                }
+            }
+        }
+        app.set_page(Page::Subscriptions);
+        app.dialog = Some(Dialog::Input {
+            kind: InputKind::Subscription,
+            text: "https://vpn.example/confidential-token".into(),
+            error: None,
+        });
+        let (image, _) = draw_text(&mut app, 72, 22);
+        assert!(image.contains("••••"));
+        assert!(!image.contains("confidential-token") && !image.contains("vpn.example"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn dashboard_defaults_to_tun_and_persists_explicit_local_mode() {
+        use vrt_config::RoutingMode;
+
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        assert_eq!(app.settings.routing_mode, RoutingMode::Tun);
+        app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(
+            storage.load_settings().unwrap().routing_mode,
+            RoutingMode::LocalSocks
+        );
+        app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(
+            storage.load_settings().unwrap().routing_mode,
+            RoutingMode::Tun
+        );
+    }
+
+    #[tokio::test]
+    async fn selecting_a_new_profile_replaces_the_live_proxy_in_tui() {
+        use std::{net::TcpListener, path::Path};
+        use vrt_config::{DnsMode, RoutingMode};
+
+        let scratch = Scratch::create();
+        let storage = Storage::open_at(scratch.root.clone()).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manager = CoreManager::discover(&root, storage.state_dir());
+        if manager.singbox_exe.is_none() {
+            eprintln!("sing-box not installed; skipping");
+            return;
+        }
+        let mut store = SubscriptionStore::open(&storage.subscriptions_dir()).unwrap();
+        store
+            .import_text(
+                "Loopback",
+                "socks://127.0.0.1:9#First\nsocks://127.0.0.1:19#Second",
+            )
+            .unwrap();
+        let socks = TcpListener::bind("127.0.0.1:0").unwrap();
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        let settings = AppSettings {
+            routing_mode: RoutingMode::LocalSocks,
+            dns_mode: DnsMode::Vpn,
+            local_socks_port: socks.local_addr().unwrap().port(),
+            local_http_port: http.local_addr().unwrap().port(),
+            ..Default::default()
+        };
+        drop((socks, http));
+        let mut app = App::new(manager, settings, store, storage);
+        app.set_page(Page::Profiles);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        let wait = async |app: &mut App| {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while app.status() == Text::Starting || app.status() == Text::Stopping {
+                    app.tick().await;
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        wait(&mut app).await;
+        let first = app.session.as_ref().expect("first proxy session");
+        assert_eq!(first.profile.name, "First");
+        let old_pid = first.core.pid();
+        app.move_row(1);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.status(), Text::Stopping);
+        wait(&mut app).await;
+        let second = app.session.as_ref().expect("replacement proxy session");
+        assert_eq!(second.profile.name, "Second");
+        assert_ne!(second.core.pid(), old_pid);
+        app.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn theme_language_and_active_profile_survive_session_restart() {
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Profiles);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.set_page(Page::Settings);
+        app.tables[Page::Settings.index()].select(
+            Setting::ALL
+                .iter()
+                .position(|setting| matches!(setting, Setting::Theme)),
+        );
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        app.tables[Page::Settings.index()].select(
+            Setting::ALL
+                .iter()
+                .position(|setting| matches!(setting, Setting::Language)),
+        );
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let result = storage.load_settings().unwrap();
+        assert_eq!(
+            result.active_profile.as_deref(),
+            app.settings.active_profile.as_deref()
+        );
+        assert!(result.active_profile.is_some());
+        assert_eq!(result.theme, "phosphor");
+        assert_eq!(app.theme.display_name, "CRT Phosphor");
+        assert_eq!(result.language, Language::Ru);
+
+        app.set_page(Page::Subscriptions);
+        app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Confirm(Confirm::RemoveSubscription(_)))
+        ));
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.store.list().len(), 1);
+        assert_eq!(app.status(), Text::Offline);
+    }
+}

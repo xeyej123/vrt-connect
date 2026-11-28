@@ -1,0 +1,29 @@
+[package]
+name = "vrt-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "vrt"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+vrt-config.workspace = true
+vrt-core.workspace = true
+vrt-network-windows.workspace = true
+vrt-protocols.workspace = true
+vrt-subscriptions.workspace = true
+vrt-tui = { path = "../vrt-tui" }
+
+[dev-dependencies]
+hyper-util = { version = "0.1", features = ["client-legacy"] }
+reqwest.workspace = true
+rand.workspace = true
+serde.workspace = true

@@ -1,0 +1,1198 @@
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint as C, Layout, Rect},
+    style::{Color, Modifier, Style},
+    symbols::Marker,
+    text::{Line, Span},
+    widgets::{
+        Axis, Block, BorderType, Borders, Cell, Chart, Clear, Dataset, GraphType, Paragraph, Row,
+        Table, TableState, Wrap,
+    },
+};
+use unicode_width::UnicodeWidthStr;
+use vrt_config::{RouteAction, SplitMode};
+use vrt_themes::Rgb;
+
+use crate::{
+    app::{self, App, Confirm, Dialog, InputKind, Level, Page, Picker, Setting},
+    i18n::Text,
+};
+
+const LOGO: &str = include_str!("../../../assets/ascii/vrt.txt");
+
+#[derive(Clone, Copy)]
+pub enum Target {
+    Page(Page),
+    Row(usize),
+    DialogRow(usize),
+    Connect,
+    Disconnect,
+    Accept,
+    Cancel,
+}
+
+#[derive(Default)]
+pub struct Hits(Vec<(Rect, Target)>);
+impl Hits {
+    fn add(&mut self, region: Rect, hit: Target) {
+        if !region.is_empty() {
+            self.0.push((region, hit));
+        }
+    }
+    pub fn at(&self, x: u16, y: u16) -> Option<Target> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(area, _)| area.contains((x, y).into()))
+            .map(|(_, hit)| *hit)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Colors {
+    base: Style,
+    surface: Style,
+    text: Color,
+    muted: Color,
+    accent: Color,
+    ok: Color,
+    warn: Color,
+    error: Color,
+}
+impl Colors {
+    fn new(app: &App) -> Self {
+        let p = app.palette();
+        let color = |Rgb(r, g, b)| {
+            if app.settings.reduced_colors {
+                Color::Indexed(vrt_themes::rgb_to_ansi256(Rgb(r, g, b)))
+            } else {
+                Color::Rgb(r, g, b)
+            }
+        };
+        Self {
+            base: Style::default().fg(color(p.text)).bg(color(p.background)),
+            surface: Style::default().fg(color(p.text)).bg(color(p.surface)),
+            text: color(p.text),
+            muted: color(p.muted),
+            accent: color(p.accent),
+            ok: color(p.success),
+            warn: color(p.warning),
+            error: color(p.error),
+        }
+    }
+    fn level(self, level: Level) -> Color {
+        match level {
+            Level::Info => self.accent,
+            Level::Warn => self.warn,
+            Level::Error => self.error,
+        }
+    }
+    fn select(self) -> Style {
+        self.surface.fg(self.accent).add_modifier(Modifier::BOLD)
+    }
+    fn border(self) -> Style {
+        Style::default().fg(self.muted)
+    }
+    fn label(self) -> Style {
+        Style::default().fg(self.muted)
+    }
+    fn value(self) -> Style {
+        Style::default().fg(self.text)
+    }
+}
+
+pub fn draw(frame: &mut Frame<'_>, app: &mut App) -> Hits {
+    let mut hits = Hits::default();
+    let area = frame.area();
+    let c = Colors::new(app);
+    frame.render_widget(Block::default().style(c.base), area);
+    if area.width < 38 || area.height < 12 {
+        frame.render_widget(
+            Paragraph::new(app.t(Text::Small))
+                .style(c.base)
+                .wrap(Wrap { trim: true }),
+            area,
+        );
+        return hits;
+    }
+    let sidebar = area.width >= 105;
+    let logo = area.height >= 25 && area.width >= 66;
+    let tall = area.height >= 18;
+    let [header, middle, footer] = Layout::vertical([
+        C::Length(if logo { 4 } else { 2 }),
+        C::Min(2),
+        C::Length(if tall { 3 } else { 2 }),
+    ])
+    .areas(area);
+    header_bar(frame, header, app, c, logo);
+    let main = if sidebar {
+        let [nav, main] = Layout::horizontal([C::Length(24), C::Min(1)]).areas(middle);
+        side_nav(frame, nav, app, c, &mut hits);
+        main
+    } else {
+        let [nav, main] = Layout::vertical([C::Length(2), C::Min(1)]).areas(middle);
+        tab_nav(frame, nav, app, c, &mut hits);
+        main
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Plain)
+        .border_style(c.border())
+        .title(Line::styled(
+            format!(" {} ", app.t(app.page.title())),
+            Style::default().fg(c.accent).add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(main);
+    frame.render_widget(block, main);
+    if !inner.is_empty() {
+        match app.page {
+            Page::Dashboard => dashboard(frame, inner, app, c, &mut hits),
+            _ => data_page(frame, inner, app, c, &mut hits),
+        }
+    }
+    footer_bar(frame, footer, app, c, tall);
+    if app.dialog.is_some() {
+        hits = Hits::default();
+        modal(frame, area, app, c, &mut hits);
+    }
+    hits
+}
+
+fn header_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, logo: bool) {
+    let block = Block::default()
+        .borders(Borders::BOTTOM)
+        .border_style(c.border());
+    let inside = block.inner(area);
+    frame.render_widget(block, area);
+    let [body, status] = Layout::horizontal([C::Min(1), C::Length(18)]).areas(inside);
+    let headline = Span::styled(
+        "VRT Connect",
+        Style::default().fg(c.text).add_modifier(Modifier::BOLD),
+    );
+    let slogan = Line::styled("BEYOND THE INTERFACE", c.label());
+    if logo {
+        let [art, brand] = Layout::horizontal([C::Length(23), C::Min(1)]).areas(body);
+        frame.render_widget(
+            Paragraph::new(LOGO.trim_end()).style(Style::default().fg(c.accent)),
+            art,
+        );
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(headline),
+                Line::styled("Vector Runtime Technologies", c.label()),
+                slogan,
+            ]),
+            brand,
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![Span::raw(" "), headline])),
+            body,
+        );
+    }
+    let style = match app.status() {
+        Text::Online => Style::default().fg(c.ok),
+        Text::Starting | Text::Stopping => Style::default().fg(c.warn),
+        _ => c.label(),
+    };
+    frame.render_widget(
+        Paragraph::new(format!("{} ", app.t(app.status())))
+            .style(style)
+            .alignment(Alignment::Right),
+        status,
+    );
+}
+
+fn side_nav(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut Hits) {
+    for (row, page) in Page::ALL.into_iter().enumerate() {
+        let y = area.y + row as u16;
+        if y >= area.bottom() {
+            break;
+        }
+        let region = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let selected = page == app.page;
+        let text = format!(
+            "{}{}  {}",
+            if selected { "▏" } else { " " },
+            row + 1,
+            app.t(page.title())
+        );
+        frame.render_widget(
+            Paragraph::new(text).style(if selected { c.select() } else { c.label() }),
+            region,
+        );
+        hits.add(region, Target::Page(page));
+    }
+}
+
+fn short(page: Page) -> Text {
+    match page {
+        Page::Dashboard => Text::DashboardShort,
+        Page::Profiles => Text::ProfilesShort,
+        Page::Subscriptions => Text::SubsShort,
+        Page::Split => Text::SplitShort,
+        Page::Connections => Text::ConnectionsShort,
+        Page::Logs => Text::LogsShort,
+        Page::Settings => Text::SettingsShort,
+    }
+}
+fn tab_nav(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut Hits) {
+    for (index, page) in Page::ALL.into_iter().enumerate() {
+        let (row, col, width) = if index < 4 {
+            (0, index as u16, area.width / 4)
+        } else {
+            (1, (index - 4) as u16, area.width / 3)
+        };
+        let bounds = Rect::new(area.x + width * col, area.y + row, width, 1);
+        let label = format!("{} {}", index + 1, app.t(short(page)));
+        frame.render_widget(
+            Paragraph::new(label).style(if page == app.page {
+                c.select()
+            } else {
+                c.label()
+            }),
+            bounds,
+        );
+        hits.add(bounds, Target::Page(page));
+    }
+}
+
+fn footer_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, tall: bool) {
+    let message = app.notice.map_or_else(
+        || Line::styled(app.t(Text::GlobalKeys), c.label()),
+        |(level, message)| Line::styled(app.t(message), Style::default().fg(c.level(level))),
+    );
+    let mut lines = vec![
+        Line::styled(app.t(app.page.keys()), Style::default().fg(c.accent)),
+        message,
+    ];
+    if tall {
+        let extra = if app.notice.is_some() {
+            app.t(Text::GlobalKeys).to_owned()
+        } else {
+            format!("v{}", env!("CARGO_PKG_VERSION"))
+        };
+        lines.push(Line::styled(extra, c.label()));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut Hits) {
+    let wide = area.width >= 65;
+    let [summary, data, graph] = Layout::vertical([
+        C::Length(if wide { 4 } else { 3 }),
+        C::Length(if wide { 4 } else { 3 }),
+        C::Min(0),
+    ])
+    .areas(area);
+    let [about, control] =
+        Layout::horizontal([C::Min(1), C::Length(if wide { 19 } else { 15 })]).areas(summary);
+    let active = app.session.as_ref();
+    let profile = active
+        .map(|session| &session.profile)
+        .or_else(|| app.selected_profile());
+    let name = profile
+        .map(|p| visible(&p.name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| app.t(Text::Na).into());
+    let protocol = profile
+        .map(|p| p.protocol.as_str())
+        .unwrap_or_else(|| app.t(Text::Na));
+    let core = active
+        .map(|session| session.core.kind.as_str())
+        .unwrap_or_else(|| app.t(Text::Na));
+    let mode = app::mode_name(
+        app,
+        active.map_or(app.settings.routing_mode, |session| session.mode),
+    );
+    let mut headline = vec![
+        Line::from(vec![
+            Span::styled(format!(" {}  ", app.t(Text::Server)), c.label()),
+            Span::styled(
+                name,
+                Style::default().fg(c.accent).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::styled(format!(" {protocol}  /  {core}  /  {mode}"), c.value()),
+    ];
+    if let Some(session) = active {
+        headline.push(Line::styled(format!(" {}", session.endpoint), c.label()));
+    }
+    frame.render_widget(Paragraph::new(headline), about);
+    let (key, target, enabled) = match app.status() {
+        Text::Online => (Text::Disconnect, Target::Disconnect, true),
+        Text::Starting => (Text::Cancel, Target::Disconnect, true),
+        Text::Offline => (Text::Connect, Target::Connect, profile.is_some()),
+        status => (status, Target::Connect, false),
+    };
+    let button = Rect::new(control.x, control.y, control.width, control.height.min(3));
+    frame.render_widget(
+        Paragraph::new(app.t(key))
+            .alignment(Alignment::Center)
+            .style(if enabled {
+                c.select()
+            } else {
+                c.surface.fg(c.muted)
+            })
+            .block(Block::bordered().border_style(if enabled {
+                Style::default().fg(c.accent)
+            } else {
+                c.border()
+            })),
+        button,
+    );
+    if enabled {
+        hits.add(button, target);
+    }
+    let totals = app.sample.as_ref().map(|(_, sample)| sample);
+    let speed = |value: Option<f64>| {
+        value
+            .map(|n| format!("{}/s", bytes(n as u64)))
+            .unwrap_or_else(|| app.t(Text::Na).into())
+    };
+    let latency = profile.and_then(|p| app.latencies.get(&p.dedup_key()));
+    let values = [
+        (Text::Download, speed(app.speeds.1)),
+        (Text::Upload, speed(app.speeds.0)),
+        (
+            Text::Latency,
+            latency
+                .map(|n| format!("{n} ms"))
+                .unwrap_or_else(|| app.t(Text::Na).into()),
+        ),
+        (
+            Text::Memory,
+            amount(totals.and_then(|sample| sample.memory_bytes), app),
+        ),
+        (
+            Text::Uptime,
+            active
+                .map(|session| {
+                    let s = session.started.elapsed().as_secs();
+                    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+                })
+                .unwrap_or_else(|| app.t(Text::Na).into()),
+        ),
+        (
+            Text::Connections,
+            totals
+                .and_then(|sample| sample.active_connections)
+                .map_or_else(|| app.t(Text::Na).into(), |n| n.to_string()),
+        ),
+    ];
+    let groups = if wide { 3 } else { 2 };
+    let stride = data.width / groups;
+    for (i, (title, value)) in values.into_iter().enumerate() {
+        let x = data.x + (i as u16 % groups) * stride;
+        let y = data.y + (i as u16 / groups) * if wide { 2 } else { 1 };
+        if y >= data.bottom() {
+            break;
+        }
+        let cell = Rect::new(x, y, stride, if wide { 2 } else { 1 });
+        let label = Span::styled(format!(" {} ", app.t(title)), c.label());
+        let value = Span::styled(value, c.value().add_modifier(Modifier::BOLD));
+        let lines = if wide {
+            vec![Line::from(label), Line::from(vec![Span::raw(" "), value])]
+        } else {
+            vec![Line::from(vec![label, value])]
+        };
+        frame.render_widget(Paragraph::new(lines), cell);
+    }
+    if !graph.is_empty() {
+        let [caption, plot] = Layout::vertical([C::Length(1), C::Min(0)]).areas(graph);
+        let label = Line::from(vec![
+            Span::styled(
+                format!(" {} · {}   ", app.t(Text::Traffic), app.t(Text::Total)),
+                c.label(),
+            ),
+            Span::styled(
+                format!(
+                    "↓ {}   ",
+                    amount(totals.and_then(|m| m.download_total), app)
+                ),
+                Style::default().fg(c.accent),
+            ),
+            Span::styled(
+                format!("↑ {}", amount(totals.and_then(|m| m.upload_total), app)),
+                Style::default().fg(c.warn),
+            ),
+        ]);
+        frame.render_widget(Paragraph::new(label), caption);
+        if plot.height < 3 || app.history.len() < 2 {
+            if !plot.is_empty() {
+                frame.render_widget(
+                    Paragraph::new(if active.is_some() {
+                        app.t(Text::Waiting)
+                    } else {
+                        app.t(Text::Unavailable)
+                    })
+                    .style(c.label()),
+                    plot,
+                );
+            }
+        } else {
+            let down: Vec<_> = app
+                .history
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (i as f64, p.1))
+                .collect();
+            let up: Vec<_> = app
+                .history
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (i as f64, p.0))
+                .collect();
+            let max = app
+                .history
+                .iter()
+                .fold(1.0_f64, |max, (up, down)| max.max(*up).max(*down))
+                * 1.08;
+            let data = vec![
+                Dataset::default()
+                    .marker(Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(Style::default().fg(c.accent))
+                    .data(&down),
+                Dataset::default()
+                    .marker(Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(Style::default().fg(c.warn))
+                    .data(&up),
+            ];
+            frame.render_widget(
+                Chart::new(data)
+                    .x_axis(
+                        Axis::default()
+                            .style(c.border())
+                            .bounds([0., (app.history.len() - 1) as f64]),
+                    )
+                    .y_axis(
+                        Axis::default()
+                            .style(c.border())
+                            .bounds([0., max])
+                            .labels(vec![
+                                Line::from("0"),
+                                Line::from(format!("{}/s", bytes(max as u64))),
+                            ]),
+                    ),
+                plot,
+            );
+        }
+    }
+}
+
+struct Data {
+    heading: Vec<Line<'static>>,
+    header: Vec<&'static str>,
+    widths: Vec<C>,
+    rows: Vec<Row<'static>>,
+    empty: Option<Text>,
+    details: Option<String>,
+}
+
+fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
+    app.normalize_selection();
+    let data = page_data(app, area.width, c);
+    let has_details = data.details.is_some() && area.height >= 5;
+    let [heading, table, details] = Layout::vertical([
+        C::Length(if data.heading.is_empty() { 0 } else { 1 }),
+        C::Min(0),
+        C::Length(u16::from(has_details)),
+    ])
+    .areas(area);
+    if !heading.is_empty() {
+        frame.render_widget(Paragraph::new(data.heading).style(c.label()), heading);
+    }
+    if data.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new(app.t(data.empty.unwrap_or(Text::NoMatches)))
+                .style(c.label())
+                .wrap(Wrap { trim: true }),
+            table,
+        );
+    } else {
+        let count = data.rows.len();
+        let state = &mut app.tables[app.page.index()];
+        render_table(
+            frame,
+            table,
+            TableSpec {
+                header: data.header,
+                widths: data.widths,
+                rows: data.rows,
+            },
+            c,
+            state,
+        );
+        table_hits(hits, table, state.offset(), count, false);
+    }
+    if has_details && let Some(details_line) = data.details {
+        frame.render_widget(Paragraph::new(details_line).style(c.label()), details);
+    }
+}
+
+fn page_data(app: &App, width: u16, c: Colors) -> Data {
+    let t = |text| app.t(text);
+    let selected = app.tables[app.page.index()].selected().unwrap_or(0);
+    let compact = width < 77;
+    let mut data = Data {
+        heading: Vec::new(),
+        header: Vec::new(),
+        widths: Vec::new(),
+        rows: Vec::new(),
+        empty: None,
+        details: None,
+    };
+    match app.page {
+        Page::Profiles => {
+            let filter = app
+                .profile_filter
+                .map(|protocol| protocol.as_str())
+                .unwrap_or_else(|| t(Text::All));
+            data.heading = vec![Line::from(format!(
+                " {} {}   {} {}   {} {}",
+                t(Text::Search),
+                search_text(&app.profile_search),
+                t(Text::Protocol),
+                filter,
+                t(Text::Sort),
+                t(app.sort.title())
+            ))];
+            data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
+            data.widths = vec![
+                C::Length(2),
+                C::Min(8),
+                C::Length(if compact { 10 } else { 14 }),
+                C::Length(if compact { 8 } else { 16 }),
+            ];
+            let active = app.selected_profile().map(|p| p.dedup_key());
+            for (row, index) in app.profile_rows().into_iter().enumerate() {
+                let p = &app.profiles[index];
+                let id = p.dedup_key();
+                let on = active.as_ref() == Some(&id);
+                let latency = app
+                    .latencies
+                    .get(&id)
+                    .map_or_else(|| t(Text::Na).into(), |n| format!("{n} ms"));
+                if row == selected {
+                    data.details = Some(format!(
+                        " {}{}:{}",
+                        if on {
+                            format!("{}  ·  ", t(Text::Active))
+                        } else {
+                            String::new()
+                        },
+                        visible(&p.address),
+                        p.port
+                    ));
+                }
+                data.rows.push(Row::new(vec![
+                    Cell::from(if on { "•" } else { "" }).style(Style::default().fg(c.accent)),
+                    Cell::from(visible(&p.name)),
+                    Cell::from(p.protocol.as_str()),
+                    Cell::from(latency),
+                ]));
+            }
+            data.empty = Some(if app.profiles.is_empty() {
+                Text::NoProfiles
+            } else {
+                Text::NoMatches
+            });
+        }
+        Page::Subscriptions => {
+            data.header = vec![t(Text::Name), t(Text::Count), t(Text::Updated)];
+            data.widths = vec![
+                C::Min(8),
+                C::Length(7),
+                C::Length(if compact { 13 } else { 17 }),
+            ];
+            if !compact {
+                data.header.push(t(Text::Source));
+                data.widths.push(C::Length(14));
+            }
+            for (index, sub) in app.store.list().iter().enumerate() {
+                let source = if let Some(url) = &sub.url {
+                    if url.starts_with("https://") {
+                        "https://•••"
+                    } else {
+                        "http://•••"
+                    }
+                } else {
+                    t(Text::File)
+                };
+                let date = sub
+                    .last_updated
+                    .and_then(|stamp| chrono::DateTime::from_timestamp(stamp, 0))
+                    .map(|date| {
+                        date.with_timezone(&chrono::Local)
+                            .format(if width < 53 {
+                                "%d.%m %H:%M"
+                            } else {
+                                "%Y-%m-%d %H:%M"
+                            })
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| t(Text::Na).into());
+                let title = if sub.last_error.is_some() {
+                    format!("! {}", visible(&sub.title))
+                } else {
+                    visible(&sub.title)
+                };
+                let mut row = vec![
+                    Cell::from(title),
+                    Cell::from(sub.servers.len().to_string()),
+                    Cell::from(date),
+                ];
+                if !compact {
+                    row.push(Cell::from(source));
+                }
+                if index == selected {
+                    data.details = Some(if sub.last_error.is_some() {
+                        format!(" {source}  ·  {}", t(Text::SubHasError))
+                    } else {
+                        format!(" {source}")
+                    });
+                }
+                data.rows.push(Row::new(row));
+            }
+            data.empty = Some(Text::NoSubscriptions);
+        }
+        Page::Split => {
+            data.heading = vec![Line::from(format!(
+                " {}   ·   {}",
+                t(if app.settings.split_mode == SplitMode::Exclude {
+                    Text::Exclude
+                } else {
+                    Text::Include
+                }),
+                t(Text::ChildNote)
+            ))];
+            data.header = vec![t(Text::Application), t(Text::Route), t(Text::Enabled)];
+            data.widths = vec![
+                C::Min(8),
+                C::Length(9),
+                C::Length(if compact { 10 } else { 16 }),
+            ];
+            if !compact {
+                data.header.push(t(Text::Children));
+                data.widths.push(C::Length(18));
+            }
+            for (index, rule) in app.settings.split_rules.iter().enumerate() {
+                let label = rule
+                    .label
+                    .as_deref()
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| rule.path.rsplit(['\\', '/']).next().unwrap_or(&rule.path));
+                let action_style = Style::default().fg(match rule.action {
+                    RouteAction::Direct => c.text,
+                    RouteAction::Tunnel => c.accent,
+                    RouteAction::Block => c.error,
+                });
+                let enabled = t(if rule.enabled {
+                    Text::Enabled
+                } else {
+                    Text::Disabled
+                });
+                let mut row = vec![
+                    Cell::from(visible(label)),
+                    Cell::from(app::action_name(rule.action)).style(action_style),
+                    Cell::from(enabled),
+                ];
+                if !compact {
+                    row.push(
+                        Cell::from(if rule.include_children {
+                            t(Text::Unsupported)
+                        } else {
+                            t(Text::Disabled)
+                        })
+                        .style(c.label()),
+                    );
+                }
+                if index == selected {
+                    data.details = Some(format!(" {}", visible(&rule.path)));
+                }
+                data.rows.push(Row::new(row));
+            }
+            data.empty = Some(Text::NoRules);
+        }
+        Page::Connections => {
+            data.header = vec![
+                t(Text::Application),
+                t(Text::Destination),
+                t(Text::Protocol),
+            ];
+            data.widths = vec![C::Percentage(35), C::Min(10), C::Length(8)];
+            if !compact {
+                data.header
+                    .extend([t(Text::Route), t(Text::Download), t(Text::Upload)]);
+                data.widths
+                    .extend([C::Length(12), C::Length(10), C::Length(10)]);
+            }
+            if let Some(connections) = &app.connections {
+                for (index, flow) in connections.iter().enumerate() {
+                    let val = |value: Option<&str>| visible(value.unwrap_or_else(|| t(Text::Na)));
+                    let route = val(flow.route.as_deref());
+                    let down = amount(flow.download, app);
+                    let up = amount(flow.upload, app);
+                    let mut row = vec![
+                        Cell::from(val(flow.application.as_deref())),
+                        Cell::from(val(flow.destination.as_deref())),
+                        Cell::from(val(flow.protocol.as_deref()).to_ascii_uppercase()),
+                    ];
+                    if !compact {
+                        row.extend([
+                            Cell::from(route.clone()),
+                            Cell::from(down.clone()),
+                            Cell::from(up.clone()),
+                        ]);
+                    }
+                    if index == selected {
+                        data.details = Some(format!(
+                            " {}  ·  {}   ↓ {down}  ↑ {up}",
+                            val(flow.destination.as_deref()),
+                            route
+                        ));
+                    }
+                    data.rows.push(Row::new(row));
+                }
+            }
+            data.empty = Some(if app.connections.is_none() {
+                Text::Unavailable
+            } else {
+                Text::NoConnections
+            });
+        }
+        Page::Logs => {
+            data.heading = vec![Line::from(format!(
+                " {} {}   {} {}",
+                t(Text::Level),
+                app.log_filter
+                    .map(|level| t(level.title()))
+                    .unwrap_or_else(|| t(Text::All)),
+                t(Text::Search),
+                search_text(&app.log_search)
+            ))];
+            data.header = vec![t(Text::Time), t(Text::Level), t(Text::Event)];
+            data.widths = vec![
+                C::Length(8),
+                C::Length(if compact { 7 } else { 10 }),
+                C::Min(8),
+            ];
+            for (row, index) in app.log_rows().into_iter().enumerate() {
+                let entry = &app.entries[index];
+                data.rows.push(Row::new(vec![
+                    Cell::from(entry.time.format("%H:%M:%S").to_string()).style(c.label()),
+                    Cell::from(t(entry.level.title()))
+                        .style(Style::default().fg(c.level(entry.level))),
+                    Cell::from(t(entry.message)),
+                ]));
+                if selected == row {
+                    data.details = Some(format!(" {}", t(entry.message)));
+                }
+            }
+            data.empty = Some(Text::NoLogs);
+        }
+        Page::Settings => {
+            data.header = vec![t(Text::Settings), ""];
+            data.widths = vec![C::Length(if compact { 18 } else { 24 }), C::Min(8)];
+            for setting in Setting::ALL {
+                let value = if matches!(setting, Setting::Doh) {
+                    "https://•••".into()
+                } else {
+                    visible(&app.setting_value(setting))
+                };
+                data.rows.push(Row::new(vec![
+                    Cell::from(t(setting.title())),
+                    Cell::from(value),
+                ]));
+            }
+            if app.session.is_some() {
+                data.details = Some(format!(" {}", t(Text::Reconnect)));
+            }
+        }
+        Page::Dashboard => {}
+    }
+    data
+}
+
+struct TableSpec {
+    header: Vec<&'static str>,
+    widths: Vec<C>,
+    rows: Vec<Row<'static>>,
+}
+fn render_table(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    data: TableSpec,
+    c: Colors,
+    state: &mut TableState,
+) {
+    if area.height < 2 {
+        return;
+    }
+    let header = Row::new(data.header).style(c.surface.fg(c.muted));
+    let table = Table::new(data.rows, data.widths)
+        .header(header)
+        .column_spacing(1)
+        .row_highlight_style(c.select())
+        .highlight_symbol("▏");
+    frame.render_stateful_widget(table, area, state);
+}
+fn table_hits(hits: &mut Hits, area: Rect, offset: usize, count: usize, modal: bool) {
+    for y in 1..area.height {
+        let index = offset + y as usize - 1;
+        if index >= count {
+            break;
+        }
+        hits.add(
+            Rect::new(area.x, area.y + y, area.width, 1),
+            if modal {
+                Target::DialogRow(index)
+            } else {
+                Target::Row(index)
+            },
+        );
+    }
+}
+
+fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
+    let lang = app.settings.language;
+    let t = |text| crate::i18n::get(lang, text);
+    let Some(dialog) = &mut app.dialog else {
+        return;
+    };
+    let (title, height, width) = match dialog {
+        Dialog::Help => (Text::Help, 14, 85),
+        Dialog::Confirm(_) => (Text::Confirm, 7, 72),
+        Dialog::Input { kind, .. } => (
+            match kind {
+                InputKind::Subscription => Text::AddUrl,
+                InputKind::Search(_) => Text::Search,
+                InputKind::Setting(setting) => setting.title(),
+            },
+            7,
+            74,
+        ),
+        Dialog::Rule { .. } => (Text::Rule, 12, 81),
+        Dialog::Picker(Picker::Processes { .. } | Picker::Loading { path: None }) => {
+            (Text::ProcessList, area.height.saturating_sub(5), 95)
+        }
+        Dialog::Picker(_) => (Text::Files, area.height.saturating_sub(5), 89),
+    };
+    let width = width.min(area.width.saturating_sub(2));
+    let height = height.min(area.height.saturating_sub(2));
+    let dialog_area = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, dialog_area);
+    let box_widget = Block::bordered()
+        .style(c.surface)
+        .border_style(Style::default().fg(c.accent))
+        .title(format!(" {} ", t(title)));
+    let inner = box_widget.inner(dialog_area);
+    frame.render_widget(box_widget, dialog_area);
+    let [body, footer] = Layout::vertical([C::Min(1), C::Length(1)]).areas(inner);
+    let mut hint = t(Text::InputKeys);
+    match dialog {
+        Dialog::Help => {
+            let mut lines: Vec<_> = Page::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(index, page)| {
+                    Line::from(format!(
+                        "{}  {}  ·  {}",
+                        index + 1,
+                        t(page.title()),
+                        t(page.keys())
+                    ))
+                })
+                .collect();
+            lines.push(Line::from(t(Text::GlobalKeys)));
+            lines.push(Line::from(t(Text::HelpPointer)));
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+            hint = t(Text::Back);
+        }
+        Dialog::Confirm(confirm) => {
+            let message = match confirm {
+                Confirm::RemoveRule(_) => Text::DeleteRule,
+                Confirm::RemoveSubscription(_) => Text::DeleteSub,
+                Confirm::Quit => Text::QuitConfirm,
+            };
+            frame.render_widget(Paragraph::new(t(message)).wrap(Wrap { trim: true }), body);
+            hint = t(Text::ConfirmKeys);
+        }
+        Dialog::Input { kind, text, error } => {
+            let label = if matches!(kind, InputKind::Subscription) {
+                t(Text::UrlPrompt)
+            } else {
+                ""
+            };
+            let [label_area, field, note] = Layout::vertical([
+                C::Length(u16::from(!label.is_empty())),
+                C::Length(1),
+                C::Min(0),
+            ])
+            .areas(body);
+            if !label.is_empty() {
+                frame.render_widget(Paragraph::new(label).style(c.label()), label_area);
+            }
+            let masked = matches!(
+                kind,
+                InputKind::Subscription | InputKind::Setting(Setting::Doh)
+            );
+            input_field(frame, field, text, masked, true, c);
+            if let Some(error) = error {
+                frame.render_widget(
+                    Paragraph::new(t(*error))
+                        .style(Style::default().fg(c.error))
+                        .wrap(Wrap { trim: true }),
+                    note,
+                );
+            }
+        }
+        Dialog::Rule {
+            path,
+            action,
+            enabled,
+            child,
+            field,
+            error,
+            ..
+        } => {
+            let [label, input, action_row, state, note] = Layout::vertical([
+                C::Length(1),
+                C::Length(1),
+                C::Length(1),
+                C::Length(1),
+                C::Min(0),
+            ])
+            .areas(body);
+            frame.render_widget(Paragraph::new(t(Text::Path)).style(c.label()), label);
+            input_field(frame, input, path, false, *field == 0, c);
+            frame.render_widget(
+                Paragraph::new(format!(
+                    " {}   {} ",
+                    t(Text::Route),
+                    app::action_name(*action)
+                ))
+                .style(if *field == 1 { c.select() } else { c.base }),
+                action_row,
+            );
+            frame.render_widget(
+                Paragraph::new(format!(
+                    " {} ",
+                    t(if *enabled {
+                        Text::Enabled
+                    } else {
+                        Text::Disabled
+                    })
+                ))
+                .style(if *field == 2 { c.select() } else { c.base }),
+                state,
+            );
+            let message = error.map(&t).unwrap_or_else(|| {
+                if *child {
+                    t(Text::ClearChildren)
+                } else {
+                    t(Text::ChildNote)
+                }
+            });
+            frame.render_widget(
+                Paragraph::new(message)
+                    .style(Style::default().fg(if error.is_some() { c.error } else { c.muted }))
+                    .wrap(Wrap { trim: true }),
+                note,
+            );
+            hint = t(Text::RuleKeys);
+        }
+        Dialog::Picker(picker) => match picker {
+            Picker::Loading { .. } => {
+                frame.render_widget(Paragraph::new(t(Text::Loading)).style(c.label()), body)
+            }
+            Picker::Files {
+                path,
+                entries,
+                table,
+            } => {
+                let [path_area, list] = Layout::vertical([C::Length(1), C::Min(1)]).areas(body);
+                frame.render_widget(
+                    Paragraph::new(visible(&path.to_string_lossy())).style(c.label()),
+                    path_area,
+                );
+                if entries.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(t(Text::NoExecutables)).style(c.label()),
+                        list,
+                    );
+                } else {
+                    let rows = entries
+                        .iter()
+                        .map(|entry| {
+                            Row::new(vec![Cell::from(format!(
+                                "{}{}",
+                                visible(&entry.name),
+                                if entry.directory { "/" } else { "" }
+                            ))])
+                            .style(if entry.directory {
+                                Style::default().fg(c.accent)
+                            } else {
+                                c.value()
+                            })
+                        })
+                        .collect();
+                    render_table(
+                        frame,
+                        list,
+                        TableSpec {
+                            header: vec![t(Text::Name)],
+                            widths: vec![C::Min(1)],
+                            rows,
+                        },
+                        c,
+                        table,
+                    );
+                    table_hits(hits, list, table.offset(), entries.len(), true);
+                }
+                hint = t(Text::PickerKeys);
+            }
+            Picker::Processes { entries, table } => {
+                if entries.is_empty() {
+                    frame
+                        .render_widget(Paragraph::new(t(Text::NoProcesses)).style(c.label()), body);
+                } else {
+                    let rows = entries
+                        .iter()
+                        .map(|entry| {
+                            Row::new(vec![
+                                Cell::from(entry.pid.to_string()),
+                                Cell::from(visible(&entry.name)),
+                                Cell::from(
+                                    entry
+                                        .path
+                                        .as_deref()
+                                        .map(visible)
+                                        .unwrap_or_else(|| t(Text::Na).into()),
+                                ),
+                            ])
+                        })
+                        .collect();
+                    render_table(
+                        frame,
+                        body,
+                        TableSpec {
+                            header: vec!["PID", t(Text::Application), t(Text::Path)],
+                            widths: vec![C::Length(7), C::Percentage(27), C::Min(10)],
+                            rows,
+                        },
+                        c,
+                        table,
+                    );
+                    table_hits(hits, body, table.offset(), entries.len(), true);
+                }
+                hint = t(Text::PickerKeys);
+            }
+        },
+    }
+    frame.render_widget(
+        Paragraph::new(hint).style(Style::default().fg(c.accent)),
+        footer,
+    );
+    if matches!(dialog, Dialog::Confirm(_) | Dialog::Input { .. }) {
+        let (width, _) = hint
+            .split_once("   ")
+            .map_or((hint.width(), ""), |(first, second)| {
+                (first.width(), second)
+            });
+        let accept = Rect::new(
+            footer.x,
+            footer.y,
+            (width as u16).min(footer.width),
+            footer.height,
+        );
+        hits.add(accept, Target::Accept);
+        hits.add(
+            Rect::new(
+                footer.x + accept.width,
+                footer.y,
+                footer.width - accept.width,
+                footer.height,
+            ),
+            Target::Cancel,
+        );
+    }
+}
+
+fn input_field(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    text: &str,
+    masked: bool,
+    active: bool,
+    c: Colors,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let value = if masked {
+        "•".repeat(
+            text.chars()
+                .count()
+                .min(area.width.saturating_sub(2) as usize),
+        )
+    } else {
+        visible(text)
+    };
+    let max = area.width.saturating_sub(2) as usize;
+    let mut index = 0;
+    if value.width() > max {
+        for (offset, _) in value.char_indices() {
+            if value[offset..].width() <= max {
+                index = offset;
+                break;
+            }
+        }
+    }
+    let tail = &value[index..];
+    frame.render_widget(
+        Paragraph::new(format!(" {tail}")).style(if active { c.select() } else { c.base }),
+        area,
+    );
+    if active {
+        frame.set_cursor_position((
+            area.x + (1 + tail.width() as u16).min(area.width - 1),
+            area.y,
+        ));
+    }
+}
+
+fn search_text(text: &str) -> String {
+    if text.is_empty() {
+        "—".into()
+    } else {
+        visible(text)
+    }
+}
+fn amount(value: Option<u64>, app: &App) -> String {
+    value.map(bytes).unwrap_or_else(|| app.t(Text::Na).into())
+}
+fn bytes(value: u64) -> String {
+    match value {
+        0..=1023 => format!("{value} B"),
+        1024..=1_048_575 => format!("{:.1} KiB", value as f64 / 1024.),
+        1_048_576..=1_073_741_823 => format!("{:.1} MiB", value as f64 / 1_048_576.),
+        _ => format!("{:.1} GiB", value as f64 / 1_073_741_824.),
+    }
+}
+fn visible(text: &str) -> String {
+    text.chars()
+        .filter(|&ch| {
+            !ch.is_control()
+                && !matches!(ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(4096)
+        .collect()
+}

@@ -1,0 +1,314 @@
+use std::io::IsTerminal;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use vrt_config::{DnsMode, RoutingMode, Storage};
+use vrt_core::backend::{CoreKind, CoreManager};
+use vrt_core::config_gen::GenOptions;
+use vrt_subscriptions::{SubscriptionFetcher, SubscriptionStore};
+
+#[derive(Parser)]
+#[command(name = "vrt", version, about = "VRT Connect")]
+struct Args {
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Import profiles from a local subscription file.
+    Import { file: PathBuf },
+    /// Fetch and save a subscription URL read from standard input.
+    Subscribe,
+    /// Refresh the specified subscription, retaining its last successful import on error.
+    Refresh { id: String },
+    /// List stored profiles and their current selection numbers.
+    Profiles,
+    /// Start the selected profile until Ctrl+C.
+    Run {
+        profile: usize,
+        #[arg(long)]
+        tun: bool,
+        #[arg(long = "route", requires = "tun")]
+        scoped: Vec<IpAddr>,
+    },
+    /// Validate application split configuration with the installed sing-box binary.
+    CheckSplit { profile: usize },
+    /// Inspect the Windows route table or the best interface for a destination.
+    Routes {
+        destination: Option<IpAddr>,
+        #[arg(long, conflicts_with = "destination")]
+        all: bool,
+    },
+    /// List running applications and the executable paths visible to VRT.
+    Apps,
+    /// Inspect currently verifiable Windows process ancestry for a PID.
+    #[cfg(windows)]
+    AppTree { pid: u32 },
+    /// Read network preflight diagnostics from the installed Windows service.
+    #[cfg(windows)]
+    TunPreflight,
+    #[cfg(windows)]
+    #[command(hide = true)]
+    TunService { owner_sid: String },
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    let args = Args::parse();
+    let json_mode = args.json;
+    match run(args).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            if json_mode {
+                eprintln!("{}", json!({"error": error.to_string()}));
+            } else {
+                eprintln!("{error:#}");
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: Args) -> Result<()> {
+    let json_mode = args.json;
+    match &args.command {
+        Some(Command::Routes { destination, all }) => {
+            return match destination {
+                Some(ip) => emit(
+                    json!({
+                        "destination": ip, "interface_index": vrt_network_windows::routes::route_interface(*ip)?
+                    }),
+                    json_mode,
+                ),
+                None if *all => emit(
+                    serde_json::to_value(vrt_network_windows::routes::list_ip_routes()?)?,
+                    json_mode,
+                ),
+                None => emit(
+                    serde_json::to_value(vrt_network_windows::list_ipv4_routes()?)?,
+                    json_mode,
+                ),
+            };
+        }
+        Some(Command::Apps) => {
+            return emit(
+                serde_json::to_value(vrt_network_windows::list_processes()?)?,
+                json_mode,
+            );
+        }
+        #[cfg(windows)]
+        Some(Command::AppTree { pid }) => {
+            return emit(
+                serde_json::to_value(vrt_network_windows::process::process_lineage(*pid)?)?,
+                json_mode,
+            );
+        }
+        #[cfg(windows)]
+        Some(Command::TunPreflight) => {
+            let diagnostics = vrt_network_windows::service::preflight().await?;
+            return emit(serde_json::to_value(diagnostics)?, json_mode);
+        }
+        #[cfg(windows)]
+        Some(Command::TunService { owner_sid }) => {
+            let owner_sid = owner_sid.clone();
+            tokio::task::spawn_blocking(move || vrt_core::tun::dispatch(owner_sid)).await??;
+            return Ok(());
+        }
+        _ => {}
+    }
+    let storage = match args.data_dir {
+        Some(path) => Storage::open_at(path)?,
+        None => Storage::open_default()?,
+    };
+    let mut store = SubscriptionStore::open(&storage.subscriptions_dir())?;
+    match args.command {
+        Some(Command::Import { file }) => {
+            let title = file
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Import");
+            let body = tokio::fs::read_to_string(&file).await?;
+            let id = store
+                .import_text(title, &body)
+                .map_err(|_| anyhow::anyhow!("profile import failed"))?;
+            return emit(json!({"subscription_id": id}), json_mode);
+        }
+        Some(Command::Subscribe) => {
+            let mut url = String::new();
+            std::io::stdin().read_line(&mut url)?;
+            let id = store
+                .add_url(url.trim(), "Subscription", &subscription_fetcher(&storage)?)
+                .await
+                .map_err(subscription_error)?;
+            return emit(json!({"subscription_id": id}), json_mode);
+        }
+        Some(Command::Refresh { id }) => {
+            let count = store
+                .update(&id, &subscription_fetcher(&storage)?)
+                .await
+                .map_err(subscription_error)?;
+            return emit(
+                json!({"subscription_id": id, "profile_count": count}),
+                json_mode,
+            );
+        }
+        _ => {}
+    }
+
+    let profiles = store.all_servers();
+    if matches!(args.command, Some(Command::Profiles)) {
+        let values: Vec<_> = profiles
+            .iter()
+            .enumerate()
+            .map(|(i, profile)| json!({"number": i + 1, "profile": profile.redacted()}))
+            .collect();
+        return emit(json!(values), json_mode);
+    }
+    let settings = storage.load_settings()?;
+    let mut manager = CoreManager::discover(&std::env::current_dir()?, storage.state_dir());
+    if args.command.is_none()
+        && (manager.singbox_exe.is_none() || manager.xray_exe.is_none())
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(directory) = exe.parent()
+    {
+        let root = directory
+            .parent()
+            .filter(|parent| parent.file_name().is_some_and(|name| name == "target"))
+            .and_then(|target| target.parent())
+            .unwrap_or(directory);
+        let adjacent = CoreManager::discover(root, storage.state_dir());
+        manager.singbox_exe = manager.singbox_exe.or(adjacent.singbox_exe);
+        manager.xray_exe = manager.xray_exe.or(adjacent.xray_exe);
+    }
+    #[cfg(windows)]
+    manager
+        .prune_legacy_runtime_configs()
+        .context("removing legacy runtime configurations")?;
+    if let Some(path) = &settings.core_paths.sing_box {
+        manager.singbox_exe = Some(path.into());
+    }
+    if let Some(path) = &settings.core_paths.xray {
+        manager.xray_exe = Some(path.into());
+    }
+    let local_dns = || {
+        if settings.dns_mode == DnsMode::System {
+            vrt_network_windows::system_dns_servers()
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    match args.command {
+        Some(Command::CheckSplit { profile }) => {
+            let profile = profile
+                .checked_sub(1)
+                .and_then(|i| profiles.get(i))
+                .context("profile number is out of range")?;
+            let mut options = GenOptions::from_settings(&settings, RoutingMode::Tun);
+            options.system_dns_servers = local_dns()?;
+            let config = manager.generate(CoreKind::SingBox, profile, &options)?;
+            manager.validate(CoreKind::SingBox, &config).await?;
+            emit(
+                json!({"config_valid": true, "rules": options.split.rules.len()}),
+                json_mode,
+            )
+        }
+        Some(Command::Run {
+            profile,
+            tun,
+            scoped,
+        }) => {
+            let profile = profile
+                .checked_sub(1)
+                .and_then(|i| profiles.get(i))
+                .context("profile number is out of range")?;
+            let (mut core, metrics) = if tun || settings.routing_mode == RoutingMode::Tun {
+                #[cfg(windows)]
+                {
+                    let scoped = if scoped.is_empty() {
+                        settings.tun_route_targets.clone()
+                    } else {
+                        scoped
+                    };
+                    vrt_core::RunningCore::start_tun(profile, &settings, scoped).await?
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = scoped;
+                    bail!("Wintun is available only on Windows");
+                }
+            } else {
+                manager
+                    .start_local(profile, &settings, &local_dns()?)
+                    .await?
+            };
+            let outcome = async {
+                let info = match core.interface_index() {
+                    Some(index) => json!({"status":"tun_running", "core":core.kind.as_str(), "pid":core.pid(), "interface_index":index}),
+                    None => json!({"status": "core_running", "core": core.kind.as_str(), "pid": core.pid(), "socks_port": settings.local_socks_port, "http_port": settings.local_http_port}),
+                };
+                emit(info, json_mode)?;
+                let mut tick = tokio::time::interval(Duration::from_secs(2));
+                let shutdown = tokio::signal::ctrl_c();
+                tokio::pin!(shutdown);
+                loop {
+                    tokio::select! {
+                        result = &mut shutdown => break result.map_err(anyhow::Error::from),
+                        _ = tick.tick() => {
+                            if !core.is_running() {
+                                bail!("proxy core exited");
+                            }
+                            let sample = match metrics.snapshot().await {
+                                Ok(sample) => json!(sample),
+                                Err(_) => Value::Null,
+                            };
+                            emit(json!({"metrics": sample}), json_mode)?;
+                        }
+                    }
+                }
+            }.await;
+            let stop = core.stop().await;
+            outcome?;
+            stop?;
+            emit(json!({"status": "stopped"}), json_mode)
+        }
+        None if !json_mode && std::io::stdout().is_terminal() && std::io::stdin().is_terminal() => {
+            vrt_tui::run(manager, settings, store, storage).await?;
+            Ok(())
+        }
+        None => bail!("an interactive terminal or a subcommand is required; see vrt --help"),
+        _ => unreachable!("dispatched above"),
+    }
+}
+
+fn subscription_fetcher(storage: &Storage) -> Result<SubscriptionFetcher> {
+    Ok(SubscriptionFetcher::default()
+        .with_installation(&storage.secrets_dir(), vrt_network_windows::os_version())?)
+}
+
+fn subscription_error(error: vrt_subscriptions::store::StoreError) -> anyhow::Error {
+    match error {
+        vrt_subscriptions::store::StoreError::Fetch(ref error) => anyhow::anyhow!("{error}"),
+        _ => anyhow::anyhow!("subscription fetch or import failed"),
+    }
+}
+
+fn emit(value: Value, json_mode: bool) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if json_mode {
+        serde_json::to_writer(&mut out, &value)?;
+    } else {
+        serde_json::to_writer_pretty(&mut out, &value)?;
+    }
+    writeln!(out)?;
+    Ok(())
+}
