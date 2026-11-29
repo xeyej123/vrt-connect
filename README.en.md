@@ -59,7 +59,7 @@ sing-box exposes metrics through its Clash API; Xray uses its stats API. Counter
 
 ### Themes and localization
 
-Built-in themes: `VRT Default` (brand teal `#52D8C5`), `CRT Phosphor`, `Morpheus`, `Blackhole`, `Violet`, `Amber` and `Monochrome`. User themes are JSON files under `%LOCALAPPDATA%\VRTConnect\themes\`; an invalid theme falls back to the default without changing the active selection silently.
+Built-in themes: `VRT Default` (brand teal `#52D8C5`), `CRT Phosphor`, `Morpheus`, `Blackhole`, `Violet`, `Amber` and `Monochrome`. User themes are JSON files under `%LOCALAPPDATA%\VRT\VRTConnect\data\themes\`; an invalid theme falls back to the default without changing the active selection silently.
 
 The interface ships in English and Russian. All user-facing strings live in the translation tables.
 
@@ -74,9 +74,9 @@ The interface ships in English and Russian. All user-facing strings live in the 
 
 ### Windows installer
 
-The native Inno Setup installer places VRT Connect in `Program Files\VRT Connect`, registers the `VRTConnectTunnel` service, creates Start menu shortcuts and an optional common desktop shortcut, supports English and Russian, and can launch the client after installation. The common shortcut is also correct when UAC elevates another administrator: it is not tied to the elevating user's profile.
+The native Inno Setup installer places VRT Connect in `Program Files\VRT Connect`, registers the `VRTConnectTunnel` service, creates Start menu shortcuts and an optional common desktop shortcut, supports English and Russian, and can launch the client after installation. Shortcuts start the client through `conhost.exe` in a separate classic window with the VRT icon and title. The common shortcut is also correct when UAC elevates another administrator: it is not tied to the elevating user's profile. After a verified installation, a personal portable shortcut is moved to `%LOCALAPPDATA%\Programs\VRTConnect-backup`, leaving one common desktop shortcut.
 
-The installer checks that VRT Connect is not running, asks before stopping an active tunnel, does not start the VPN automatically, and preserves `%LOCALAPPDATA%\VRTConnect` on upgrade and uninstall.
+The installer requires VRT Connect to be closed and its tunnel inactive; it **does not stop** the client or service automatically and never starts the VPN. Stale, disabled `vrt-*` adapters are not treated as an active tunnel: the check only counts adapters in the `Up` state, a route journal and client processes in the interactive session. User data lives in `%LOCALAPPDATA%\VRT\VRTConnect\data` and is preserved on upgrade and uninstall. The legacy `%LOCALAPPDATA%\VRTConnect` tree is used only while the new root has no data.
 
 Build the installer with:
 
@@ -241,7 +241,8 @@ Official core sources: [SagerNet/sing-box](https://github.com/SagerNet/sing-box/
 3. Remove local data and the extracted application:
 
    ```powershell
-   Remove-Item "$env:LOCALAPPDATA\VRTConnect" -Recurse -Force
+   Remove-Item "$env:LOCALAPPDATA\VRT\VRTConnect\data" -Recurse -Force -ErrorAction SilentlyContinue
+   Remove-Item "$env:LOCALAPPDATA\VRTConnect" -Recurse -Force -ErrorAction SilentlyContinue
    Remove-Item 'C:\VRTConnect' -Recurse -Force
    ```
 

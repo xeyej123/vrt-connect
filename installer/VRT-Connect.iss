@@ -96,17 +96,18 @@ Source: "{#PayloadDir}\SHA256SUMS.txt"; DestName: "vrt-setup-hashes.txt"; Flags:
 Source: "{#PayloadDir}\scripts\*.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
-Name: "{commondesktop}\{#AppName}"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
+Name: "{commondesktop}\{#AppName}"; Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\vrt.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\scripts\Archive-VrtShortcuts.ps1"""; WorkingDir: "{app}"; Flags: runhidden nowait runasoriginaluser; Check: CanLaunchClient
+Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
 
 [Code]
 
 var
-  ServiceInstalled, InstallationCommitted: Boolean;
-  InstallationError: String;
+  ServiceInstalled, InstallationCommitted, PortableNoticeShown: Boolean;
+  InstallationError, PortablePathFound: String;
 
 function VarText(const Value: Variant): String;
 begin
@@ -147,46 +148,121 @@ begin
   Result := True;
 end;
 
-function IdleError(): String;
-var
-  Locator, Wmi, Items: Variant;
-  I, ServicePid: Integer;
+function VrtHasData(const Root: String): Boolean;
 begin
-  Result := CustomMessage('StateFailedText');
-  try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Wmi := Locator.ConnectServer('', 'root\CIMV2', '', '');
-    Items := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Service WHERE Name=''VRTConnectTunnel''');
-    ServicePid := 0;
-    if Items.Count = 1 then
-      ServicePid := Items.Item(0).ProcessId;
-    Items := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name=''vrt.exe''');
-    for I := 0 to Items.Count - 1 do
-      if Items.Item(I).ProcessId <> ServicePid then
-      begin
-        Result := CustomMessage('VrtRunningText');
-        Exit;
-      end;
-    Items := Wmi.ExecQuery('SELECT NetConnectionID FROM Win32_NetworkAdapter');
-    for I := 0 to Items.Count - 1 do
-      if Lowercase(Copy(VarText(Items.Item(I).NetConnectionID), 1, 4)) = 'vrt-' then
-      begin
-        Result := CustomMessage('VrtTunnelText');
-        Exit;
-      end;
-    Result := '';
-  except
-    Log(GetExceptionMessage);
+  Result := FileExists(Root + '\config.json') or
+    DirExists(Root + '\subscriptions') or
+    DirExists(Root + '\secrets') or
+    DirExists(Root + '\themes');
+end;
+
+function VrtDataRoot(): String;
+var
+  Preferred, Legacy: String;
+begin
+  Preferred := ExpandConstant('{localappdata}\VRT\VRTConnect\data');
+  Legacy := ExpandConstant('{localappdata}\VRTConnect');
+  if VrtHasData(Preferred) then
+    Result := Preferred
+  else if VrtHasData(Legacy) then
+    Result := Legacy
+  else
+    Result := Preferred;
+end;
+
+function PortablePath(): String;
+var
+  Candidate: String;
+begin
+  Result := '';
+  Candidate := ExpandConstant('{localappdata}\Programs\VRTConnect\vrt.exe');
+  if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
+  Candidate := ExpandConstant('{localappdata}\Programs\VRTConnect-alpha2\vrt.exe');
+  if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
+  Candidate := ExpandConstant('{localappdata}\Programs\vrt-connect\vrt.exe');
+  if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
+  Candidate := ExpandConstant('{localappdata}\Programs\vrt-connect-alpha2\vrt.exe');
+  if FileExists(Candidate) then Result := ExtractFileDir(Candidate);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  PortablePathFound := PortablePath();
+end;
+
+function CheckIdleState(const ScriptDir: String; var Detail, LogPath: String): Integer;
+var
+  Params, Script, ResultFile, Line: String;
+  ExitCode, I: Integer;
+  Output: TExecOutput;
+  Lines: TArrayOfString;
+begin
+  Result := -1;
+  Detail := '';
+  LogPath := '';
+  Script := ScriptDir + '\Install-VrtFromSetup.ps1';
+  if not FileExists(Script) then
+  begin
+    Detail := 'Installer check script not found: ' + Script;
+    Exit;
   end;
+  ResultFile := ExpandConstant('{tmp}\vrt-idle-result.txt');
+  if FileExists(ResultFile) then DeleteFile(ResultFile);
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script +
+    '" -AppDir "' + ExpandConstant('{app}') + '" -Action CheckIdle -ResultFile "' + ResultFile + '"';
+  if not ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       Params, ScriptDir, SW_HIDE, ewWaitUntilTerminated, ExitCode, Output) then
+  begin
+    Detail := 'Could not start Windows PowerShell: ' + SysErrorMessage(ExitCode);
+    Exit;
+  end;
+  Result := ExitCode;
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do
+    Log('CheckIdle stderr: ' + Output.StdErr[I]);
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+    Log('CheckIdle stdout: ' + Output.StdOut[I]);
+  if FileExists(ResultFile) and LoadStringsFromFile(ResultFile, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+    begin
+      Line := Lines[I];
+      if Pos('detail=', Line) = 1 then
+        Detail := Copy(Line, 8, Length(Line))
+      else if Pos('log=', Line) = 1 then
+        LogPath := Copy(Line, 5, Length(Line));
+    end;
+  if Detail = '' then Detail := 'PowerShell exit code ' + IntToStr(ExitCode);
+  if LogPath = '' then LogPath := '(see Setup log)';
+end;
+
+function CheckIdleMessage(Code: Integer; const Detail, LogPath: String): String;
+begin
+  case Code of
+    0: Result := '';
+    10: Result := CustomMessage('VrtRunningText');
+    11: Result := CustomMessage('VrtTunnelText');
+  else
+    Result := CustomMessage('StateFailedText');
+  end;
+  if Result <> '' then
+    Result := Result + #13#10 + Detail + #13#10 + 'Log: ' + LogPath;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Detail, LogPath: String;
+  Code: Integer;
 begin
   if (CompareText(ExpandConstant('{app}'), ExpandConstant('{pf64}\VRT Connect')) <> 0) or
      (not HasPlainPaths(ExpandConstant('{app}'))) then
-    Result := CustomMessage('BadAppDir')
-  else
-    Result := IdleError();
+  begin
+    Result := CustomMessage('BadAppDir');
+    Exit;
+  end;
+  ExtractTemporaryFile('Install-VrtFromSetup.ps1');
+  ExtractTemporaryFile('VrtInstallerCommon.ps1');
+  Code := CheckIdleState(ExpandConstant('{tmp}'), Detail, LogPath);
+  Result := CheckIdleMessage(Code, Detail, LogPath);
 end;
 
 function RunServiceScript(const ScriptName, Directory, Action: String): String;
@@ -289,6 +365,13 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID = wpWelcome) and (PortablePathFound <> '') and
+     (not PortableNoticeShown) and (not WizardSilent) then
+  begin
+    PortableNoticeShown := True;
+    MsgBox(FmtMessage(CustomMessage('PortableText'), [PortablePathFound, VrtDataRoot()]),
+      mbInformation, MB_OK);
+  end;
   if (CurPageID = wpFinished) and (InstallationError <> '') then
   begin
     WizardForm.FinishedHeadingLabel.Caption := CustomMessage('StateFailedText');
@@ -313,10 +396,13 @@ end;
 
 function InitializeUninstall(): Boolean;
 var
-  Error: String;
+  Detail, LogPath, Error: String;
+  Code: Integer;
 begin
-  Error := IdleError();
-  if (Error = '') and (not HasPlainPaths(ExpandConstant('{app}'))) then Error := CustomMessage('BadAppDir');
+  Code := CheckIdleState(ExpandConstant('{app}\scripts'), Detail, LogPath);
+  Error := CheckIdleMessage(Code, Detail, LogPath);
+  if (Error = '') and (not HasPlainPaths(ExpandConstant('{app}'))) then
+    Error := CustomMessage('BadAppDir');
   Result := Error = '';
   if (not Result) and (not UninstallSilent) then MsgBox(Error, mbError, MB_OK);
 end;
@@ -335,4 +421,6 @@ begin
       Abort;
     end;
   end;
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+    MsgBox(FmtMessage(CustomMessage('KeepDataText'), [VrtDataRoot()]), mbInformation, MB_OK);
 end;

@@ -22,7 +22,7 @@ Network cores are stored under `cores/<name>/<version>/` (gitignored). Official 
 
 ## Architecture
 
-- `vrt-config` — typed settings, atomic save (tmp+rename), schema version + migrations, storage layout under `%LOCALAPPDATA%\VRTConnect`.
+- `vrt-config` — typed settings, atomic save (tmp+rename), schema version + migrations, storage layout under `%LOCALAPPDATA%\VRT\VRTConnect\data` (legacy `%LOCALAPPDATA%\VRTConnect` is reused only when the new root is absent).
 - `vrt-themes` — palette model, 7 built-in themes, user themes from TOML/JSON files. Provider metadata must NEVER change the active theme.
 - `vrt-protocols` — platform-independent server/profile models (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS, HTTP, WireGuard) + transport/security params. No core-specific JSON here.
 - `vrt-subscriptions` — import engine: URI links, base64 (std + url-safe), Xray JSON, sing-box JSON, Clash/Mihomo YAML, plain lists; subscription-userinfo headers; caching; dedup. All subscription content is UNTRUSTED input.
@@ -46,7 +46,9 @@ Privilege boundary: TUI and business logic run unprivileged. Privileged operatio
 9. Don't invent library APIs — check docs/source of the actual dependency version. sing-box config schema: https://sing-box.sagernet.org/configuration/ ; verify fields against the installed core version with `sing-box check`.
 10. Git: logical commits per stage, no destructive commands, don't overwrite uncommitted work. cargo fmt + clippy + test must pass before commit.
 
-## Storage layout (%LOCALAPPDATA%\VRTConnect)
+## Storage layout (%LOCALAPPDATA%\VRT\VRTConnect\data)
+
+The legacy `%LOCALAPPDATA%\VRTConnect` tree is used only when the new root has no data; it is never copied or migrated silently.
 
 - `config.json` — user settings (schema-versioned)
 - `subscriptions/` — cached subscription bodies + parsed profiles

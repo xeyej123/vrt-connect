@@ -9,24 +9,36 @@ $svcDir = Join-Path $tmp 'VRT Connect Service'
 $sid = 'S-1-5-21-123-456-789-1000'
 $script:status = ''
 $script:clientActive = $false
+$script:adapterActive = $false
+$script:journalActive = $false
 $script:failStart = $false
 
 function Get-FileHash { throw 'Get-FileHash unavailable in this fixture' }
 function Set-Acl { param($LiteralPath, $AclObject) }
 function Get-CimInstance {
     param($ClassName, $Filter)
-    if ($ClassName -eq 'Win32_Service' -and $script:status) {
-        [pscustomobject]@{
-            PathName = ('"{0}" tun-service {1}' -f (Join-Path $svcDir 'vrt.exe'), $sid)
-            State = $script:status
-            ProcessId = if ($script:status -eq 'Running') { 321 } else { 0 }
-            StartName = 'LocalSystem'
-        }
-    }
-    if ($ClassName -eq 'Win32_Process' -and $script:clientActive) { [pscustomobject]@{ ProcessId = 42 } }
     if ($ClassName -eq 'Win32_Process' -and $Filter -like '*explorer.exe*') { [pscustomobject]@{ ProcessId = 99 } }
 }
 function Invoke-CimMethod { param($InputObject, $MethodName) [pscustomobject]@{ ReturnValue=0; Sid=$sid } }
+function Get-VrtService {
+    if (!$script:status) { return $null }
+    [pscustomobject]@{
+        Name = 'VRTConnectTunnel'
+        PathName = ('"{0}" tun-service {1}' -f (Join-Path $svcDir 'vrt.exe'), $sid)
+        State = $script:status
+        ProcessId = 0
+        StartName = 'LocalSystem'
+    }
+}
+function Get-VrtIdleState {
+    [pscustomobject]@{
+        Service = Get-VrtService
+        Clients = if ($script:clientActive) { @([pscustomobject]@{ Pid = 42; SessionId = 1 }) } else { @() }
+        Adapters = if ($script:adapterActive) { @([pscustomobject]@{ Name = 'vrt-fixture'; OperationalStatus = 'Up' }) } else { @() }
+        Journal = $script:journalActive
+        Transition = $false
+    }
+}
 function Get-Service {
     param($Name, $ErrorAction)
     if (!$script:status) { return }
@@ -62,6 +74,26 @@ try {
     $common = $common.Replace('[Diagnostics.Process]::GetCurrentProcess().SessionId', '17')
     Set-Content -LiteralPath (Join-Path $tmp 'VrtInstallerCommon.ps1') -Value $common
     . ([scriptblock]::Create($common))
+    # The production helpers are replaced only inside this disposable fixture.
+    function Get-VrtService {
+        if (!$script:status) { return $null }
+        [pscustomobject]@{
+            Name = 'VRTConnectTunnel'
+            PathName = ('"{0}" tun-service {1}' -f (Join-Path $svcDir 'vrt.exe'), $sid)
+            State = $script:status
+            ProcessId = 0
+            StartName = 'LocalSystem'
+        }
+    }
+    function Get-VrtIdleState {
+        [pscustomobject]@{
+            Service = Get-VrtService
+            Clients = if ($script:clientActive) { @([pscustomobject]@{ Pid = 42; SessionId = 1 }) } else { @() }
+            Adapters = if ($script:adapterActive) { @([pscustomobject]@{ Name = 'vrt-fixture'; OperationalStatus = 'Up' }) } else { @() }
+            Journal = $script:journalActive
+            Transition = $false
+        }
+    }
     $source = Get-Content -LiteralPath (Join-Path $repo 'scripts\Install-VrtTunService.ps1') -Raw
     $source = $source.Replace("(Join-Path `$env:SystemRoot 'System32\sc.exe')", 'Invoke-FakeSc').Replace('sc.exe failure','Invoke-FakeSc failure').Replace(". (Join-Path `$PSScriptRoot 'VrtInstallerCommon.ps1')", '')
     $install = [scriptblock]::Create($source)
@@ -76,8 +108,14 @@ try {
             -SingBoxSha256 (Get-VrtSha256 $core) -OwnerSid $sid -Update:$Update
     }
     $script:clientActive = $true
-    Expect-Rejection { Invoke-Install } '*adapter, or recovery journal*'
+    Expect-Rejection { Invoke-Install } '*Close VRT and disconnect*'
     $script:clientActive = $false
+    $script:adapterActive = $true
+    Expect-Rejection { Invoke-Install } '*Close VRT and disconnect*'
+    $script:adapterActive = $false
+    $script:journalActive = $true
+    Expect-Rejection { Invoke-Install } '*Close VRT and disconnect*'
+    $script:journalActive = $false
     $script:failStart = $true
     Expect-Rejection { Invoke-Install } '*Injected start error*'
     Assert-Equal (Test-Path -LiteralPath $svcDir) $false

@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VrtInstallerCommon.ps1')
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
 $app = Join-Path $programFiles 'VRT Connect'
 $serviceDir = Join-Path $programFiles 'VRT Connect Service'
@@ -24,17 +25,16 @@ function Assert-PlainTree([string] $Path) {
 }
 
 function Get-IdleService {
-    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    $service = Get-VrtService
     $prefix = '"{0}" tun-service ' -f (Join-Path $serviceDir 'vrt.exe')
     if (!$service -or $service.StartName -ne 'LocalSystem' -or $service.PathName -notmatch ('^' + [regex]::Escape($prefix) + '(S-1-\d+(?:-\d+)+)$')) {
         throw 'The existing VRT service has an unexpected identity or image path.'
     }
     $owner = $Matches[1]
     if ($service.State -notin @('Running', 'Stopped')) { throw 'The VRT service is changing state. Retry later.' }
-    $clients = @(Get-CimInstance Win32_Process -Filter "Name='vrt.exe'" | Where-Object ProcessId -ne $service.ProcessId)
-    $adapters = @(Get-CimInstance Win32_NetworkAdapter | Where-Object NetConnectionID -like 'vrt-*')
-    if ($clients.Count -or $adapters.Count -or (Test-Path -LiteralPath (Join-Path $serviceDir 'routes.json'))) {
-        throw 'VRT is open or still has a tunnel or route journal. Disconnect and close it normally, then retry.'
+    $state = Get-VrtIdleState
+    if ($state.Clients.Count -or $state.Adapters.Count -or $state.Journal) {
+        throw 'VRT is open or still has an active tunnel or route journal. Disconnect and close it normally, then retry.'
     }
     [pscustomobject]@{ OwnerSid = $owner }
 }

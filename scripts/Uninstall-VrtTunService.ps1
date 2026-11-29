@@ -17,7 +17,7 @@ function Write-Log([string] $Message) {
 }
 
 try {
-    $service = Get-CimInstance Win32_Service -Filter "Name = '$name'"
+    $service = Get-VrtService
     if (-not $service) {
         Write-Log 'No VRT service is registered.'
         exit 0
@@ -27,7 +27,7 @@ try {
         throw 'The installed VRTConnectTunnel service does not belong to VRT Connect.'
     }
 
-    Assert-VrtQuiescent $service.ProcessId
+    Assert-VrtQuiescent
     $ownedFiles = @('vrt.exe', 'sing-box.exe')
     $item = Get-Item -LiteralPath $directory
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.FullName -ne $directory) {
@@ -58,7 +58,7 @@ try {
     $deadline = (Get-Date).AddSeconds(15)
     do {
         Start-Sleep -Milliseconds 250
-        $remaining = Get-CimInstance Win32_Service -Filter "Name = '$name'"
+        $remaining = Get-Service -Name $name -ErrorAction SilentlyContinue
     } while ($remaining -and (Get-Date) -lt $deadline)
     if ($remaining) {
         throw "The VRT service is still registered (sc.exe exit $deleteCode)."

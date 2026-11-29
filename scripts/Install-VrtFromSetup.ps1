@@ -3,20 +3,71 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $AppDir,
-    [ValidateSet('Install', 'Verify', 'Rollback')] [string] $Action = 'Install'
+    [ValidateSet('Install', 'Verify', 'Rollback', 'CheckIdle')] [string] $Action = 'Install',
+    [string] $ResultFile
 )
 
 $ErrorActionPreference = 'Stop'
 $log = $null
+
+function Write-IdleResult([string] $Status, [string] $Detail) {
+    if (!$ResultFile) { return }
+    $lines = @(
+        "status=$Status",
+        "log=$log",
+        ('detail=' + ($Detail -replace '[\r\n]+', ' '))
+    )
+    $lines | Set-Content -LiteralPath $ResultFile -Encoding ASCII
+}
+
 try {
     . (Join-Path $PSScriptRoot 'VrtInstallerCommon.ps1')
     $log = New-VrtInstallerLog $Action
     Write-Output "Log: $log"
-    Add-Content -LiteralPath $log -Value 'Preparing VRT service installation.' -Encoding UTF8
-    $expected = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VRT Connect'
+    Add-Content -LiteralPath $log -Value "Action: $Action" -Encoding UTF8
+    $expected = Join-Path $script:VrtProgramFiles 'VRT Connect'
     if ($AppDir -ne $expected) {
         throw 'Setup requires the standard protected VRT Connect application directory.'
     }
+
+    if ($Action -eq 'CheckIdle') {
+        try {
+            $state = Get-VrtIdleState
+            if ($state.Clients.Count) {
+                $detail = 'VRT Connect is running (PIDs: ' + (($state.Clients | ForEach-Object { $_.Pid }) -join ', ') + ').'
+                Add-Content -LiteralPath $log -Value $detail -Encoding UTF8
+                Write-IdleResult 'client_running' $detail
+                exit 10
+            }
+            if ($state.Adapters.Count -or $state.Journal) {
+                $parts = @()
+                if ($state.Adapters.Count) {
+                    $parts += 'active VRT adapters: ' + (($state.Adapters | ForEach-Object { $_.Name }) -join ', ')
+                }
+                if ($state.Journal) { $parts += 'the service recovery journal exists' }
+                $detail = 'A VRT tunnel is active (' + ($parts -join '; ') + ').'
+                Add-Content -LiteralPath $log -Value $detail -Encoding UTF8
+                Write-IdleResult 'tunnel_active' $detail
+                exit 11
+            }
+            if ($state.Transition) {
+                $detail = "The VRT service is changing state ($($state.Service.State))."
+                Add-Content -LiteralPath $log -Value $detail -Encoding UTF8
+                Write-IdleResult 'service_transition' $detail
+                exit 12
+            }
+            Add-Content -LiteralPath $log -Value 'VRT and its tunnel are idle.' -Encoding UTF8
+            Write-IdleResult 'idle' 'VRT and its tunnel are idle.'
+            exit 0
+        } catch {
+            $detail = $_.Exception.Message
+            Add-Content -LiteralPath $log -Value ('STATE ERROR: ' + $detail) -Encoding UTF8
+            Write-IdleResult 'error' $detail
+            [Console]::Error.WriteLine($detail)
+            exit 13
+        }
+    }
+
     $installer = Join-Path $PSScriptRoot 'Install-VrtTunService.ps1'
     $marker = Join-Path $PSScriptRoot 'service-before-setup.txt'
     if ($Action -eq 'Rollback') {
@@ -45,9 +96,9 @@ try {
             (Get-VrtSha256 (Join-Path $AppDir 'cores\sing-box\1.14.5\sing-box.exe')) -ne $coreHash) {
             throw 'Setup did not replace the client or its core with the expected files.'
         }
-        $running = Get-CimInstance Win32_Service -Filter "Name='VRTConnectTunnel'"
-        $serviceDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VRT Connect Service'
-        if (!$running -or $running.State -ne 'Running' -or !$running.ProcessId -or
+        $running = Get-VrtService
+        $serviceDir = Join-Path $script:VrtProgramFiles 'VRT Connect Service'
+        if (!$running -or $running.State -ne 'Running' -or
             (Get-VrtSha256 (Join-Path $serviceDir 'vrt.exe')) -ne $vrtHash -or
             (Get-VrtSha256 (Join-Path $serviceDir 'sing-box.exe')) -ne $coreHash) {
             throw 'SCM or the service binary hashes do not match the installed release.'
@@ -63,7 +114,7 @@ try {
     if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne '0.1.0-alpha.2') {
         throw 'The installed client is not the alpha.2 executable expected by this installer.'
     }
-    $service = Get-CimInstance Win32_Service -Filter "Name='VRTConnectTunnel'"
+    $service = Get-VrtService
     $snapshot = [IO.Path]::ChangeExtension($log, '.recovery')
     $null = New-Item -ItemType Directory -Path $snapshot
     Set-Content -LiteralPath $marker -Value $snapshot -NoNewline -Encoding UTF8
@@ -72,8 +123,8 @@ try {
     if ($service) {
         if ($service.PathName -notmatch ' tun-service (S-1-\d+(?:-\d+)+)$') { throw 'The existing service has an unexpected command line.' }
         $ownerSid = $Matches[1]
-        Assert-VrtQuiescent $service.ProcessId
-        $directory = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VRT Connect Service'
+        Assert-VrtQuiescent
+        $directory = Join-Path $script:VrtProgramFiles 'VRT Connect Service'
         $expectedImage = '"{0}" tun-service {1}' -f (Join-Path $directory 'vrt.exe'), $ownerSid
         if ($service.PathName -ne $expectedImage -or $service.StartName -ne 'LocalSystem') { throw 'Unexpected VRT service image or account.' }
         Copy-Item -LiteralPath @((Join-Path $directory 'vrt.exe'),(Join-Path $directory 'sing-box.exe')) -Destination $snapshot
@@ -89,6 +140,9 @@ try {
     $message = $_.Exception.Message
     if ($log) {
         try { Add-Content -LiteralPath $log -Value ('ERROR: ' + $message) -Encoding UTF8 } catch {}
+    }
+    if ($Action -eq 'CheckIdle' -and $ResultFile) {
+        try { Write-IdleResult 'error' $message } catch {}
     }
     [Console]::Error.WriteLine($message)
     exit 1

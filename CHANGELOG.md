@@ -18,7 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Service setup computes SHA-256 through .NET, including when Windows PowerShell cannot resolve `Get-FileHash`. Setup requires successful service registration and verifies that the installed client and core match the service payload. Errors and recovery snapshots persist under `Program Files\VRT Connect Installer Logs`.
-- Setup creates one common launcher per location and removes older doubled-extension shortcuts only after checking their targets. Existing portable binaries and per-user data stay in place. An existing legacy `%LOCALAPPDATA%\VRTConnect` data directory remains usable.
+- Setup no longer queries WMI inside the Inno process. A separate Windows PowerShell 5.1 check reports client, active-tunnel, service-transition and query-error states with a persistent log, so the generic `SWbemObjectSet` failure cannot abort `PrepareToInstall`.
+- The idle check counts only `vrt-*` adapters whose operational status is `Up`. More than one hundred stale `Down`/`NotPresent` Wintun adapters no longer block a legitimate update or uninstall.
+- Setup creates one common launcher per location and removes older doubled-extension shortcuts only after checking their targets. Existing portable binaries and per-user data stay in place. An existing legacy `%LOCALAPPDATA%\VRTConnect` data directory remains usable when the new `%LOCALAPPDATA%\VRT\VRTConnect\data` root has no data.
+- Installer and Start menu shortcuts launch the client through `conhost.exe`, restoring a separate classic VRT window, and `vrt.exe` sets the branded console title. A personal portable or duplicate `VRT Connect.lnk` is archived under `%LOCALAPPDATA%\Programs\VRTConnect-backup` after a verified installation instead of being deleted.
+- Service and uninstall helpers query SCM through `sc.exe` and `ServiceController` instead of CIM, retry the interactive-user SID lookup, and reject active clients, active adapters and a route journal before changing service binaries.
 - Keep the Ratatui buffers and the Windows terminal viewport in sync through resize bursts, including when the window returns to the previous dimensions. Reset stale mouse coordinates and repaint the viewport only when its contents have been invalidated.
 - Preserve complete graphemes in clipped text fields and prevent wide characters behind a dialog from overwriting its border. The interface still uses Unicode borders and Braille charts.
 - The desktop shortcut is created on the common desktop, so an over-the-shoulder UAC elevation no longer places it on the elevating administrator's desktop.
@@ -33,8 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-- Setup warns before stopping an active tunnel and refuses silent service changes while VRT Connect is running or a tunnel is active.
-- Uninstall removes only the VRT service, installed files and shortcuts, and preserves subscriptions, profiles, settings, HWID and themes in `%LOCALAPPDATA%\VRTConnect`.
+- Setup refuses to install or update while VRT Connect is running or an active (Up) VRT adapter or route journal exists. It never stops the client or service automatically and never starts the VPN.
+- Uninstall removes only the VRT service, installed files and shortcuts, and preserves subscriptions, profiles, settings, HWID and themes in `%LOCALAPPDATA%\VRT\VRTConnect\data` (or the legacy `%LOCALAPPDATA%\VRTConnect` tree when it is the active root).
 
 ## [0.1.0-alpha.1] - 2026-11-29
 

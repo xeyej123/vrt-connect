@@ -2,6 +2,11 @@
 
 Ручной сценарий для `VRT-Connect-Setup-x64.exe` и переносимого архива. Тест требует прав администратора и меняет установку службы. **Не выполняйте его на машине, где активный VPN нужен для работы, без окна обслуживания или отдельной VM.** Установщик не отключает Defender, не меняет маршруты вручную и не запускает VPN автоматически.
 
+## Статус на 2026-11-29
+
+- `PrepareToInstall` исправленного Setup проверен на живой установке при работающем portable TUI (PID 16312) и активном `vrt-` адаптере: установщик вернул сообщение «VRT Connect запущен…», завершился с кодом 7 и **не изменил** хеш установленного клиента, PID/состояние службы, список процессов или активный адаптер. Проверка выполнена elevated-хелпером с постоянным журналом.
+- Полные сценарии T01–T10 (чистая установка, обновление службы, удаление, UAC с другим администратором, GUI-мастер) на этой машине **ещё не выполнены**: они требуют закрыть текущий TUI/туннель и остановить/обновить службу, а изолированной VM на хосте нет. Эти шаги выполняются только в согласованное окно обслуживания.
+
 ## Артефакты
 
 | Артефакт | Путь |
@@ -10,7 +15,7 @@
 | SHA-256 установщика | `dist\installer\SHA256SUMS.txt` |
 | Переносимый ZIP | `dist\portable\vrt-0.1.0-alpha.2-windows-x64.zip` |
 | SHA-256 ZIP | `dist\portable\SHA256SUMS.txt` |
-| Пользовательские данные | `%LOCALAPPDATA%\VRTConnect` |
+| Пользовательские данные | `%LOCALAPPDATA%\VRT\VRTConnect\data` (legacy `%LOCALAPPDATA%\VRTConnect`) |
 | Служба | `VRTConnectTunnel` |
 | Каталог службы | `%ProgramFiles%\VRT Connect Service` |
 
@@ -26,7 +31,8 @@ Get-FileHash .\dist\portable\vrt-0.1.0-alpha.2-windows-x64.zip -Algorithm SHA256
 Выполните в обычной PowerShell, без запуска установщика. Хеши пользовательских файлов фиксируют содержимое, но не выводят секреты в консоль.
 
 ```powershell
-$data = Join-Path $env:LOCALAPPDATA 'VRTConnect'
+$data = Join-Path $env:LOCALAPPDATA 'VRT\VRTConnect\data'
+if (!(Test-Path -LiteralPath $data)) { $data = Join-Path $env:LOCALAPPDATA 'VRTConnect' }
 $before = Join-Path $env:TEMP 'vrt-userdata-before.txt'
 Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue |
   ForEach-Object {
@@ -127,18 +133,20 @@ Get-FileHash 'C:\Program Files\VRT Connect Service\sing-box.exe' -Algorithm SHA2
 
 Ожидаемо:
 
-- Setup оставляет portable-каталог и его личные ярлыки для обратимой ручной миграции;
+- Setup оставляет portable-каталог и после проверки переносит личный `VRT Connect.lnk`, указывающий на portable-копию, в `%LOCALAPPDATA%\Programs\VRTConnect-backup`; общий ярлык установленного клиента остаётся один;
 - после установки TUI видит те же подписки, профили, тему и язык;
-- файлы в `%LOCALAPPDATA%\VRTConnect` не изменились по содержимому (сравните манифест);
+- файлы в `%LOCALAPPDATA%\VRT\VRTConnect\data` не изменились по содержимому (сравните манифест);
 - HWID не пересоздан.
 
 Повторно выполните манифест после установки и сравните:
 
 ```powershell
+$data = Join-Path $env:LOCALAPPDATA 'VRT\VRTConnect\data'
+if (!(Test-Path -LiteralPath $data)) { $data = Join-Path $env:LOCALAPPDATA 'VRTConnect' }
 $after = Join-Path $env:TEMP 'vrt-userdata-after.txt'
-Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'VRTConnect') -Recurse -File -ErrorAction SilentlyContinue |
+Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue |
   ForEach-Object {
-    $rel = $_.FullName.Substring((Join-Path $env:LOCALAPPDATA 'VRTConnect').Length + 1)
+    $rel = $_.FullName.Substring($data.Length + 1)
     '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash, $rel
   } | Sort-Object | Set-Content -LiteralPath $after
 Compare-Object (Get-Content $before) (Get-Content $after)
@@ -149,7 +157,7 @@ Compare-Object (Get-Content $before) (Get-Content $after)
 ## T06. Повторная установка и обновление
 
 1. Запустите Setup поверх установленной alpha.2.
-2. Проверьте стандартный каталог Program Files, выбранный язык и опцию общего ярлыка. Добавьте фиктивный старый `.lnk.lnk` с правильной целью и второй с посторонней целью, затем проверьте очистку только первого в соответствующем каталоге.
+2. Проверьте стандартный каталог Program Files, выбранный язык и опцию общего ярлыка. Ярлыки должны запускать `conhost.exe` с аргументом `"{app}\vrt.exe"`, а в окне отображаться значок VRT и заголовок `VRT Connect — BEYOND THE INTERFACE`. Добавьте фиктивный старый `.lnk.lnk` с правильной целью и второй с посторонней целью, затем проверьте очистку только первого в соответствующем каталоге; личный portable/дублирующий ярлык должен оказаться в `%LOCALAPPDATA%\Programs\VRTConnect-backup`.
 3. Проверьте обновление службы:
 
 ```powershell
@@ -196,7 +204,9 @@ Get-Service VRTConnectTunnel -ErrorAction SilentlyContinue
 Test-Path 'C:\Program Files\VRT Connect Service'
 Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\VRT Connect"
 Test-Path 'C:\Users\Public\Desktop\VRT Connect.lnk'
-Test-Path "$env:LOCALAPPDATA\VRTConnect"
+$data = Join-Path $env:LOCALAPPDATA 'VRT\VRTConnect\data'
+if (!(Test-Path -LiteralPath $data)) { $data = Join-Path $env:LOCALAPPDATA 'VRTConnect' }
+Test-Path $data
 ```
 
 Ожидаемо:
@@ -204,7 +214,7 @@ Test-Path "$env:LOCALAPPDATA\VRTConnect"
 - служба и её каталог удалены;
 - файлы установки и ярлыки удалены;
 - запись в приложениях удалена;
-- `%LOCALAPPDATA%\VRTConnect` существует;
+- `%LOCALAPPDATA%\VRT\VRTConnect\data` (или legacy `%LOCALAPPDATA%\VRTConnect`) существует;
 - portable-папка не удалена;
 - манифест пользовательских данных совпадает;
 - другие VPN-адаптеры и маршруты не изменены.
@@ -227,12 +237,13 @@ Test-Path "$env:LOCALAPPDATA\VRTConnect"
 ## T11. Логи и откат
 
 - Служба: отдельный журнал установки, проверки, отката или удаления в `C:\Program Files\VRT Connect Installer Logs`.
+- Проверка состояния перед установкой: отдельный `CheckIdle-*.log` в том же каталоге; Setup пишет путь к нему в сообщении и в свой `/LOG`.
 - Снимок пары служебных файлов до обновления: `.recovery` рядом с журналом установки.
 - Inno Setup: путь из `/LOG`.
 
-В логах не должно быть UUID, паролей, токенов подписок, приватных ключей или HWID-значений. Если тест прерван, не удаляйте `%LOCALAPPDATA%\VRTConnect`; отключите сеанс в TUI и повторите Setup. Служба восстанавливает сеть из собственного журнала.
+В логах не должно быть UUID, паролей, токенов подписок, приватных ключей или HWID-значений. Если тест прерван, не удаляйте `%LOCALAPPDATA%\VRT\VRTConnect\data` (или legacy `%LOCALAPPDATA%\VRTConnect`); отключите сеанс в TUI и повторите Setup. Служба восстанавливает сеть из собственного журнала.
 
-`tests/installer/Installer.Tests.ps1` проверяет операции на отдельном наборе файлов с имитатором SCM. Он охватывает отсутствие `Get-FileHash`, выбор SID по сессии, активный клиент, создание и удаление регистрации, блокировку файла, откат после сбоя запуска, обновление и повторную установку. Реальный GUI Setup, ACL SCM, IPC после установки и UAC с другими учётными данными проверяются отдельно по таблице.
+`tests/installer/Installer.Tests.ps1` проверяет операции на отдельном наборе файлов с имитатором SCM. Он охватывает отсутствие `Get-FileHash`, выбор SID по сессии, активный клиент, активный адаптер, журнал маршрутов, создание и удаление регистрации, блокировку файла, откат после сбоя запуска, обновление и повторную установку. Реальный GUI Setup, ACL SCM, IPC после установки и UAC с другими учётными данными проверяются отдельно по таблице.
 
 ## Итоговая таблица
 

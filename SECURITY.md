@@ -53,7 +53,7 @@ Out of scope:
 - Core configurations containing secrets are written to core stdin after the process is placed in a Job Object. Managed launches avoid temporary credential files.
 - Profiles with disabled TLS verification are rejected.
 - Network changes are journaled, bound to the adapter created by VRT and removed on disconnect, service exit or watchdog rollback. Other VPN clients' adapters and routes are left untouched.
-- The Inno Setup installer runs elevated and reuses the protected service installer, including SHA-256 validation. It asks before stopping an active tunnel, refuses silent service changes while VRT is running, and never deletes `%LOCALAPPDATA%\VRTConnect`.
+- The Inno Setup installer runs elevated and reuses the protected service installer, including SHA-256 validation. It refuses to install, update or uninstall while the client or an active (Up) VRT adapter or route journal is present, never stops the client or service automatically, and never deletes `%LOCALAPPDATA%\VRT\VRTConnect\data` or the legacy `%LOCALAPPDATA%\VRTConnect` tree.
 - The general kill switch is not implemented. VRT returns an explicit error instead of displaying a false protected state.
 
 ## Alpha statement

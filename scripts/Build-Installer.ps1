@@ -115,7 +115,8 @@ $null = New-Item -ItemType Directory -Force -Path (Join-Path $payload 'cores\xra
     (Join-Path $repo 'scripts\Install-VrtTunService.ps1'),
     (Join-Path $repo 'scripts\Install-VrtFromSetup.ps1'),
     (Join-Path $repo 'scripts\VrtInstallerCommon.ps1'),
-    (Join-Path $repo 'scripts\Uninstall-VrtTunService.ps1')
+    (Join-Path $repo 'scripts\Uninstall-VrtTunService.ps1'),
+    (Join-Path $repo 'scripts\Archive-VrtShortcuts.ps1')
 ) (Join-Path $payload 'scripts')
 & $copy @(
     (Join-Path $repo 'README.md'),

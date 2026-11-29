@@ -43,17 +43,17 @@ function Protect-ServiceDirectory {
 function Start-VerifiedService {
     Start-Service -Name $name
     (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
-    $running = Get-CimInstance Win32_Service -Filter "Name='$name'"
-    if (!$running.ProcessId -or $running.State -ne 'Running' -or $running.PathName -ne $imagePath) {
-        throw 'SCM did not confirm the expected VRT service image and running process.'
+    $running = Get-VrtService
+    if (!$running -or $running.State -ne 'Running' -or $running.PathName -ne $imagePath) {
+        throw 'SCM did not confirm the expected VRT service image and running state.'
     }
 }
 if ($Update) {
-    $installed = Get-CimInstance Win32_Service -Filter "Name = '$name'"
+    $installed = Get-VrtService
     if (-not $installed -or $installed.PathName -ne $imagePath -or $installed.StartName -ne 'LocalSystem') {
         throw 'The installed service does not match the expected VRT image and owner.'
     }
-    Assert-VrtQuiescent $installed.ProcessId
+    Assert-VrtQuiescent
     $wasRunning = $installed.State -eq 'Running'
     if (!$wasRunning -and $installed.State -ne 'Stopped') { throw 'The VRT service is changing state. Retry after it settles.' }
     Protect-ServiceDirectory
@@ -80,7 +80,7 @@ if ($Update) {
         if ((Get-VrtSha256 $coreStaged) -ne $SingBoxSha256) {
             throw 'The staged sing-box copy does not match the expected SHA-256.'
         }
-        Assert-VrtQuiescent $installed.ProcessId
+        Assert-VrtQuiescent
         if ($wasRunning) {
             Stop-Service -Name $name
             (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
@@ -122,10 +122,10 @@ if ($Update) {
     }
     return
 }
-if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+if (Get-VrtService) {
     throw 'The VRT service already exists. Use the update operation.'
 }
-Assert-VrtQuiescent 0
+Assert-VrtQuiescent
 
 $madeDirectory = !(Test-Path -LiteralPath $directory)
 if ($madeDirectory) { $null = New-Item -Path $directory -ItemType Directory }

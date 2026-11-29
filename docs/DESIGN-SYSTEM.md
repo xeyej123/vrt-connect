@@ -27,7 +27,7 @@ The default theme is the brand reference. Other built-in themes may change accen
 | Warning | `#E6C45A` | Degraded state, pending verification |
 | Error | `#FF505A` | Failures, blocked state, destructive actions |
 
-Built-in themes: `default`, `phosphor`, `morpheus`, `blackhole`, `violet`, `amber`, `monochrome`. User themes are JSON files in `%LOCALAPPDATA%\VRTConnect\themes\`. A provider or metadata change must never silently change the active theme.
+Built-in themes: `default`, `phosphor`, `morpheus`, `blackhole`, `violet`, `amber`, `monochrome`. User themes are JSON files in `%LOCALAPPDATA%\VRT\VRTConnect\data\themes\` (legacy `%LOCALAPPDATA%\VRTConnect\themes\` is used only when the new root has no data). A provider or metadata change must never silently change the active theme.
 
 ## Layout
 
