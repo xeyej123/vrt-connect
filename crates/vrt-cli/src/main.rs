@@ -282,7 +282,10 @@ async fn run(args: Args) -> Result<()> {
         }
         None if !json_mode && std::io::stdout().is_terminal() && std::io::stdin().is_terminal() => {
             #[cfg(windows)]
-            acquire_tui_instance()?;
+            {
+                acquire_tui_instance()?;
+                set_console_title();
+            }
             vrt_tui::run(manager, settings, store, storage).await?;
             Ok(())
         }
@@ -295,10 +298,37 @@ async fn run(args: Args) -> Result<()> {
 /// same name through AppMutex, and a second interactive instance exits with a
 /// clear error instead of competing for the service session and local ports.
 #[cfg(windows)]
+fn another_tui_is_running() -> bool {
+    let me = std::process::id();
+    vrt_network_windows::process::list_processes()
+        .map(|processes| {
+            processes.into_iter().any(|process| {
+                if process.pid == me || !process.name.eq_ignore_ascii_case("vrt.exe") {
+                    return false;
+                }
+                match process.path.as_deref() {
+                    // The LocalSystem service runs from its protected directory.
+                    // Protected processes without a queryable path are ignored;
+                    // the mutex still covers another copy started from this build.
+                    Some(path) => !path.to_ascii_lowercase().contains("vrt connect service"),
+                    None => false,
+                }
+            })
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
 fn acquire_tui_instance() -> Result<()> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::PCWSTR;
+
+    if another_tui_is_running() {
+        bail!(
+            "VRT Connect is already running from another copy; close the portable or installed client first"
+        );
+    }
 
     let name: Vec<u16> = "Local\\VRTConnectTui\0".encode_utf16().collect();
     let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }
@@ -313,6 +343,19 @@ fn acquire_tui_instance() -> Result<()> {
     // the process exits, which is the lifetime we need for the lock.
     let _ = handle;
     Ok(())
+}
+
+#[cfg(windows)]
+fn set_console_title() {
+    use windows::Win32::System::Console::SetConsoleTitleW;
+    use windows::core::PCWSTR;
+
+    let title: Vec<u16> = "VRT Connect — BEYOND THE INTERFACE\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let _ = SetConsoleTitleW(PCWSTR(title.as_ptr()));
+    }
 }
 
 fn subscription_fetcher(storage: &Storage) -> Result<SubscriptionFetcher> {
