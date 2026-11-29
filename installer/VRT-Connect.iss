@@ -47,8 +47,8 @@ WizardImageFile=wizard-large.png
 WizardSmallImageFile=wizard-small.png
 WizardImageBackColor=#070809
 DisableWelcomePage=no
-DisableDirPage=no
-UsePreviousAppDir=yes
+DisableDirPage=yes
+UsePreviousAppDir=no
 UsePreviousTasks=yes
 UsePreviousLanguage=yes
 AllowNoIcons=no
@@ -70,14 +70,16 @@ en.UninstallAppComment=Remove VRT Connect
 ru.UninstallAppComment=Удалить VRT Connect
 en.VrtRunningText=VRT Connect is running. Close the client (including any portable copy) and click Retry.%n%nSetup will not terminate it automatically.
 ru.VrtRunningText=VRT Connect запущен. Закройте клиент (включая portable-копию) и нажмите «Повторить».%n%nУстановщик не будет завершать его автоматически.
-en.VrtTunnelText=An active VRT tunnel was detected. Updating or removing the network service will stop the tunnel and may interrupt connectivity.%n%nContinue?
-ru.VrtTunnelText=Обнаружен активный туннель VRT. Обновление или удаление сетевой службы остановит туннель и может прервать подключение.%n%nПродолжить?
+en.VrtTunnelText=Disconnect the active VRT tunnel and close the client before updating or removing it.
+ru.VrtTunnelText=Отключите активный туннель VRT и закройте клиент перед обновлением или удалением.
 en.PortableText=A portable VRT Connect installation was found at:%n%1%n%nIts subscriptions, profiles, settings, HWID and themes in %2 will be reused. The portable folder will not be removed automatically.
 ru.PortableText=Найдена portable-установка VRT Connect:%n%1%n%nЕё подписки, профили, настройки, HWID и темы в %2 будут использованы повторно. Папка portable-версии не удаляется автоматически.
-en.StateFailedText=Setup could not query running VRT processes or network adapters.%n%nContinue only if VRT Connect is closed and no VRT tunnel is active.
-ru.StateFailedText=Не удалось проверить запущенные процессы VRT и сетевые адаптеры.%n%nПродолжайте только если VRT Connect закрыт и туннель VRT не активен.
-en.ServiceFailedText=The VRT network service could not be installed or updated.%n%nApplication files are installed. TUN mode will be unavailable until the service is fixed.%n%nLog: %1
-ru.ServiceFailedText=Не удалось установить или обновить сетевую службу VRT.%n%nФайлы приложения установлены. Режим TUN будет недоступен, пока служба не будет исправлена.%n%nЖурнал: %1
+en.StateFailedText=Setup could not verify that VRT is idle. Resolve the Windows query error and retry.
+ru.StateFailedText=Не удалось проверить состояние VRT. Устраните ошибку запроса Windows и повторите попытку.
+en.ServiceFailedText=The mandatory VRT network service could not be installed or updated.%n%n%1
+ru.ServiceFailedText=Не удалось установить или обновить обязательную сетевую службу VRT.%n%n%1
+en.BadAppDir=Install VRT Connect into the standard protected Program Files directory.
+ru.BadAppDir=Установите VRT Connect в защищённый стандартный каталог Program Files.
 en.UninstallServiceFailedText=The VRT network service could not be removed. Uninstallation was stopped to avoid leaving a broken service.%n%nLog: %1
 ru.UninstallServiceFailedText=Не удалось удалить сетевую службу VRT. Удаление остановлено, чтобы не оставить нерабочую службу.%n%nЖурнал: %1
 en.KeepDataText=VRT Connect has been removed.%n%nUser data was preserved in %1: subscriptions, profiles, settings, HWID and themes. Delete that folder manually only if you want to remove them.
@@ -88,27 +90,23 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\vrt.exe"; DestName: "vrt-setup-client.exe"; Flags: dontcopy
+Source: "{#PayloadDir}\cores\sing-box\1.14.5\sing-box.exe"; DestName: "vrt-setup-core.exe"; Flags: dontcopy
+Source: "{#PayloadDir}\SHA256SUMS.txt"; DestName: "vrt-setup-hashes.txt"; Flags: dontcopy
+Source: "{#PayloadDir}\scripts\*.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{autoprograms}\{#AppName}\{#AppName}.lnk"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
-Name: "{autoprograms}\{#AppName}\Uninstall {#AppName}.lnk"; Filename: "{uninstallexe}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:UninstallAppComment}"
-Name: "{autodesktop}\{#AppName}.lnk"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
+Name: "{commondesktop}\{#AppName}"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\vrt.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\vrt.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
 
 [Code]
-var
-  TunnelStopConfirmed: Boolean;
 
-function PortablePath(): String;
-begin
-  Result := ExpandConstant('{localappdata}\Programs\VRTConnect\vrt.exe');
-  if not FileExists(Result) then
-    Result := ExpandConstant('{sd}\VRTConnect\vrt.exe');
-  if not FileExists(Result) then
-    Result := '';
-end;
+var
+  ServiceInstalled, InstallationCommitted: Boolean;
+  InstallationError: String;
 
 function VarText(const Value: Variant): String;
 begin
@@ -118,219 +116,223 @@ begin
     Result := Value;
 end;
 
-function ReadVrtState(var TuiRunning, TunnelActive: Boolean): Boolean;
+function NativeAttributes(Name: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function HasPlainPaths(const Root: String): Boolean;
 var
-  Locator, Service, Items: Variant;
-  I: Integer;
-  CommandLine, ExecutablePath, Connection: String;
+  Attributes: Cardinal;
+  Entry: TFindRec;
 begin
-  TuiRunning := False;
-  TunnelActive := False;
   Result := False;
+  Attributes := NativeAttributes(Root);
+  if Attributes = $FFFFFFFF then
+  begin
+    Result := not (DirExists(Root) or FileExists(Root));
+    Exit;
+  end;
+  if (Attributes and $400) <> 0 then Exit;
+  if FindFirst(Root + '\*', Entry) then
+  try
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then
+      begin
+        if (Entry.Attributes and $400) <> 0 then Exit;
+        if ((Entry.Attributes and $10) <> 0) and (not HasPlainPaths(Root + '\' + Entry.Name)) then Exit;
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+  Result := True;
+end;
+
+function IdleError(): String;
+var
+  Locator, Wmi, Items: Variant;
+  I, ServicePid: Integer;
+begin
+  Result := CustomMessage('StateFailedText');
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Service := Locator.ConnectServer('', 'root\CIMV2', '', '');
-    Items := Service.ExecQuery('SELECT Name, CommandLine, ExecutablePath FROM Win32_Process WHERE Name=''vrt.exe''');
+    Wmi := Locator.ConnectServer('', 'root\CIMV2', '', '');
+    Items := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Service WHERE Name=''VRTConnectTunnel''');
+    ServicePid := 0;
+    if Items.Count = 1 then
+      ServicePid := Items.Item(0).ProcessId;
+    Items := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name=''vrt.exe''');
     for I := 0 to Items.Count - 1 do
-    begin
-      CommandLine := VarText(Items.Item(I).CommandLine);
-      ExecutablePath := VarText(Items.Item(I).ExecutablePath);
-      if (Pos('tun-service', Lowercase(CommandLine)) = 0) and
-         (Pos('vrt connect service', Lowercase(ExecutablePath)) = 0) then
+      if Items.Item(I).ProcessId <> ServicePid then
       begin
-        TuiRunning := True;
-        Break;
+        Result := CustomMessage('VrtRunningText');
+        Exit;
       end;
-    end;
-    Items := Service.ExecQuery('SELECT Name, NetConnectionID FROM Win32_NetworkAdapter');
+    Items := Wmi.ExecQuery('SELECT NetConnectionID FROM Win32_NetworkAdapter');
     for I := 0 to Items.Count - 1 do
-    begin
-      Connection := VarText(Items.Item(I).NetConnectionID);
-      if Lowercase(Copy(Connection, 1, 4)) = 'vrt-' then
+      if Lowercase(Copy(VarText(Items.Item(I).NetConnectionID), 1, 4)) = 'vrt-' then
       begin
-        TunnelActive := True;
-        Break;
+        Result := CustomMessage('VrtTunnelText');
+        Exit;
       end;
-    end;
-    Result := True;
+    Result := '';
   except
-    Result := False;
+    Log(GetExceptionMessage);
   end;
 end;
 
-function ConfirmTunnelStop(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := MsgBox(ExpandConstant('{cm:VrtTunnelText}'), mbConfirmation, MB_YESNO) = IDYES;
+  if (CompareText(ExpandConstant('{app}'), ExpandConstant('{pf64}\VRT Connect')) <> 0) or
+     (not HasPlainPaths(ExpandConstant('{app}'))) then
+    Result := CustomMessage('BadAppDir')
+  else
+    Result := IdleError();
 end;
 
-function InstallService(): Boolean;
+function RunServiceScript(const ScriptName, Directory, Action: String): String;
 var
-  Params, Script, LogPath: String;
-  ResultCode: Integer;
+  Params, Script, Line: String;
+  ExitCode, I: Integer;
+  Output: TExecOutput;
 begin
-  Script := ExpandConstant('{app}\scripts\Install-VrtFromSetup.ps1');
-  LogPath := ExpandConstant('{tmp}\VRTConnect-service-install.log');
-  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '" -AppDir "' +
-            ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"';
-  if TunnelStopConfirmed then
-    Params := Params + ' -Force';
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-                 Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  if Result then
-    Result := (ResultCode = 0);
-  if (not Result) and (not WizardSilent) then
-    MsgBox(FmtMessage(ExpandConstant('{cm:ServiceFailedText}'), [LogPath]), mbError, MB_OK);
-end;
-
-function InitializeSetup(): Boolean;
-var
-  TuiRunning, TunnelActive: Boolean;
-  Portable: String;
-begin
-  Result := True;
-  TunnelStopConfirmed := False;
-  Portable := PortablePath();
-  if (Portable <> '') and (not WizardSilent) then
-    MsgBox(FmtMessage(ExpandConstant('{cm:PortableText}'), [Portable,
-      ExpandConstant('{localappdata}\VRTConnect')]), mbInformation, MB_OK);
-
-  while True do
+  Script := Directory + '\' + ScriptName;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '"';
+  if ScriptName = 'Install-VrtFromSetup.ps1' then
+    Params := Params + ' -AppDir "' + ExpandConstant('{app}') + '" -Action ' + Action;
+  Result := '';
+  if not ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       Params, Directory, SW_HIDE, ewWaitUntilTerminated, ExitCode, Output) then
   begin
-    if not ReadVrtState(TuiRunning, TunnelActive) then
-    begin
-      if WizardSilent then
-      begin
-        Result := False;
-        Exit;
-      end;
-      if MsgBox(ExpandConstant('{cm:StateFailedText}'), mbError, MB_YESNO) = IDNO then
-      begin
-        Result := False;
-        Exit;
-      end;
-      Break;
-    end;
-    if not TuiRunning then
-      Break;
-    if WizardSilent then
-    begin
-      Result := False;
-      Exit;
-    end;
-    if MsgBox(ExpandConstant('{cm:VrtRunningText}'), mbError, MB_RETRYCANCEL) = IDCANCEL then
-    begin
-      Result := False;
-      Exit;
-    end;
+    Result := SysErrorMessage(ExitCode);
+    Exit;
   end;
-
-  if TunnelActive then
+  if ExitCode <> 0 then
+    Result := 'PowerShell exit code ' + IntToStr(ExitCode);
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do
   begin
-    if WizardSilent then
-    begin
-      Result := False;
-      Exit;
-    end;
-    if ConfirmTunnelStop() then
-      TunnelStopConfirmed := True
-    else
-    begin
-      Result := False;
-      Exit;
-    end;
+    Line := Output.StdErr[I];
+    Log(Line);
+    if ExitCode <> 0 then Result := Result + #13#10 + Line;
+  end;
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+  begin
+    Line := Output.StdOut[I];
+    Log(Line);
+    if (ExitCode <> 0) and (Pos('Log: ', Line) = 1) then
+      Result := Result + #13#10 + Line;
+  end;
+end;
+
+procedure InstallRequiredService();
+var
+  Error: String;
+begin
+  ExtractTemporaryFile('vrt-setup-client.exe');
+  ExtractTemporaryFile('vrt-setup-core.exe');
+  ExtractTemporaryFile('vrt-setup-hashes.txt');
+  ExtractTemporaryFile('Install-VrtFromSetup.ps1');
+  ExtractTemporaryFile('Install-VrtTunService.ps1');
+  ExtractTemporaryFile('Uninstall-VrtTunService.ps1');
+  ExtractTemporaryFile('VrtInstallerCommon.ps1');
+  Error := RunServiceScript('Install-VrtFromSetup.ps1', ExpandConstant('{tmp}'), 'Install');
+  if Error <> '' then
+    RaiseException(FmtMessage(CustomMessage('ServiceFailedText'), [Error]));
+  ServiceInstalled := True;
+end;
+
+procedure RemoveVerifiedShortcut(const Link, Target: String);
+var
+  Shell, Shortcut: Variant;
+begin
+  if not FileExists(Link) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Link);
+    if CompareText(VarText(Shortcut.TargetPath), Target) = 0 then
+      if not DeleteFile(Link) then Log('Could not remove legacy shortcut: ' + Link);
+  except
+    Log(GetExceptionMessage);
   end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Error: String;
 begin
+  if CurStep = ssInstall then InstallRequiredService();
   if CurStep = ssPostInstall then
-    InstallService();
+  begin
+    Error := RunServiceScript('Install-VrtFromSetup.ps1', ExpandConstant('{tmp}'), 'Verify');
+    if Error <> '' then
+    begin
+      Log(Error);
+      InstallationError := FmtMessage(CustomMessage('ServiceFailedText'), [Error]);
+      MsgBox(InstallationError, mbError, MB_OK);
+      Exit;
+    end;
+    InstallationCommitted := True;
+    RemoveVerifiedShortcut(ExpandConstant('{commondesktop}\VRT Connect.lnk.lnk'), ExpandConstant('{app}\vrt.exe'));
+    RemoveVerifiedShortcut(ExpandConstant('{commonprograms}\VRT Connect\VRT Connect.lnk.lnk'), ExpandConstant('{app}\vrt.exe'));
+    RemoveVerifiedShortcut(ExpandConstant('{commonprograms}\VRT Connect\Uninstall VRT Connect.lnk.lnk'), ExpandConstant('{uninstallexe}'));
+  end;
+end;
+
+function CanLaunchClient(): Boolean;
+begin
+  Result := InstallationCommitted;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if InstallationCommitted then Result := 0 else Result := 20;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (InstallationError <> '') then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := CustomMessage('StateFailedText');
+    WizardForm.FinishedLabel.Caption := InstallationError;
+  end;
+end;
+
+procedure DeinitializeSetup();
+var
+  Error: String;
+begin
+  if ServiceInstalled and (not InstallationCommitted) then
+  begin
+    Error := RunServiceScript('Install-VrtFromSetup.ps1', ExpandConstant('{tmp}'), 'Rollback');
+    if Error <> '' then
+    begin
+      Log(Error);
+      MsgBox(FmtMessage(CustomMessage('ServiceFailedText'), [Error]), mbError, MB_OK);
+    end;
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
 var
-  TuiRunning, TunnelActive: Boolean;
+  Error: String;
 begin
-  Result := True;
-  TunnelStopConfirmed := False;
-
-  while True do
-  begin
-    if not ReadVrtState(TuiRunning, TunnelActive) then
-    begin
-      if UninstallSilent then
-      begin
-        Result := False;
-        Exit;
-      end;
-      if MsgBox(ExpandConstant('{cm:StateFailedText}'), mbError, MB_YESNO) = IDNO then
-      begin
-        Result := False;
-        Exit;
-      end;
-      Break;
-    end;
-    if not TuiRunning then
-      Break;
-    if UninstallSilent then
-    begin
-      Result := False;
-      Exit;
-    end;
-    if MsgBox(ExpandConstant('{cm:VrtRunningText}'), mbError, MB_RETRYCANCEL) = IDCANCEL then
-    begin
-      Result := False;
-      Exit;
-    end;
-  end;
-
-  if TunnelActive then
-  begin
-    if UninstallSilent then
-    begin
-      Result := False;
-      Exit;
-    end;
-    if ConfirmTunnelStop() then
-      TunnelStopConfirmed := True
-    else
-    begin
-      Result := False;
-      Exit;
-    end;
-  end;
+  Error := IdleError();
+  if (Error = '') and (not HasPlainPaths(ExpandConstant('{app}'))) then Error := CustomMessage('BadAppDir');
+  Result := Error = '';
+  if (not Result) and (not UninstallSilent) then MsgBox(Error, mbError, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Params, Script, LogPath: String;
-  ResultCode: Integer;
-  Ok: Boolean;
+  Error: String;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    Script := ExpandConstant('{app}\scripts\Uninstall-VrtTunService.ps1');
-    if FileExists(Script) then
+    Error := RunServiceScript('Uninstall-VrtTunService.ps1', ExpandConstant('{app}\scripts'), '');
+    if Error <> '' then
     begin
-      LogPath := ExpandConstant('{tmp}\VRTConnect-service-uninstall.log');
-      Params := '-NoProfile -ExecutionPolicy Bypass -File "' + Script +
-                '" -LogPath "' + LogPath + '"';
-      if TunnelStopConfirmed then
-        Params := Params + ' -Force';
-      Ok := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-                 Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      if (not Ok) or (ResultCode <> 0) then
-      begin
-        if not UninstallSilent then
-          MsgBox(FmtMessage(ExpandConstant('{cm:UninstallServiceFailedText}'), [LogPath]), mbError, MB_OK);
-        Abort;
-      end;
+      if not UninstallSilent then MsgBox(Error, mbError, MB_OK);
+      Log(Error);
+      Abort;
     end;
-  end
-  else if CurUninstallStep = usPostUninstall then
-  begin
-    if not UninstallSilent then
-      MsgBox(FmtMessage(ExpandConstant('{cm:KeepDataText}'), [
-        ExpandConstant('{localappdata}\VRTConnect')]), mbInformation, MB_OK);
   end;
 end;

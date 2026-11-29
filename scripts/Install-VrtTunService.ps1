@@ -1,3 +1,4 @@
+#Requires -Version 5.1
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
@@ -18,6 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VrtInstallerCommon.ps1')
 $name = 'VRTConnectTunnel'
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles) }
 $directory = Join-Path $programFiles 'VRT Connect Service'
@@ -38,11 +40,22 @@ function Protect-ServiceDirectory {
     $acl.SetOwner($admins)
     Set-Acl -LiteralPath $directory -AclObject $acl
 }
+function Start-VerifiedService {
+    Start-Service -Name $name
+    (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
+    $running = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if (!$running.ProcessId -or $running.State -ne 'Running' -or $running.PathName -ne $imagePath) {
+        throw 'SCM did not confirm the expected VRT service image and running process.'
+    }
+}
 if ($Update) {
     $installed = Get-CimInstance Win32_Service -Filter "Name = '$name'"
-    if (-not $installed -or $installed.PathName -ne $imagePath) {
+    if (-not $installed -or $installed.PathName -ne $imagePath -or $installed.StartName -ne 'LocalSystem') {
         throw 'The installed service does not match the expected VRT image and owner.'
     }
+    Assert-VrtQuiescent $installed.ProcessId
+    $wasRunning = $installed.State -eq 'Running'
+    if (!$wasRunning -and $installed.State -ne 'Stopped') { throw 'The VRT service is changing state. Retry after it settles.' }
     Protect-ServiceDirectory
     foreach ($item in $destination, $coreDestination) {
         if ((Get-Item -LiteralPath $item).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -55,32 +68,45 @@ if ($Update) {
     $coreBackup = Join-Path $directory 'sing-box.previous'
     foreach ($stale in $staged, $coreStaged, $backup, $coreBackup) {
         if (Test-Path -LiteralPath $stale) {
-            Remove-Item -LiteralPath $stale -Force
+            throw 'A previous service update left staged or recovery files. Preserve those files and recover that update first.'
         }
     }
-    Copy-Item -LiteralPath $source -Destination $staged
-    Copy-Item -LiteralPath $SingBox -Destination $coreStaged
     try {
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $staged).Hash -ne $Sha256) {
+        Copy-Item -LiteralPath $source -Destination $staged
+        Copy-Item -LiteralPath $SingBox -Destination $coreStaged
+        if ((Get-VrtSha256 $staged) -ne $Sha256) {
             throw 'The staged VRT copy does not match the expected SHA-256.'
         }
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $coreStaged).Hash -ne $SingBoxSha256) {
+        if ((Get-VrtSha256 $coreStaged) -ne $SingBoxSha256) {
             throw 'The staged sing-box copy does not match the expected SHA-256.'
         }
-        Stop-Service -Name $name
+        Assert-VrtQuiescent $installed.ProcessId
+        if ($wasRunning) {
+            Stop-Service -Name $name
+            (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
+        }
         try {
             [IO.File]::Replace($staged, $destination, $backup)
             [IO.File]::Replace($coreStaged, $coreDestination, $coreBackup)
-            Start-Service -Name $name
+            Start-VerifiedService
         } catch {
-            if (Test-Path -LiteralPath $backup) {
-                [IO.File]::Replace($backup, $destination, $null)
+            $failure = $_.Exception.Message
+            try {
+                if ((Get-Service -Name $name).Status -ne 'Stopped') {
+                    Stop-Service -Name $name
+                    (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
+                }
+                if (Test-Path -LiteralPath $backup) {
+                    [IO.File]::Replace($backup, $destination, [NullString]::Value)
+                }
+                if (Test-Path -LiteralPath $coreBackup) {
+                    [IO.File]::Replace($coreBackup, $coreDestination, [NullString]::Value)
+                }
+                if ($wasRunning) { Start-VerifiedService }
+            } catch {
+                throw "Service update failed: $failure. Rollback also failed: $($_.Exception.Message)"
             }
-            if (Test-Path -LiteralPath $coreBackup) {
-                [IO.File]::Replace($coreBackup, $coreDestination, $null)
-            }
-            Start-Service -Name $name -ErrorAction SilentlyContinue
-            throw
+            throw "Service update failed and the previous installation was restored: $failure"
         }
     } finally {
         foreach ($temp in $staged, $coreStaged) {
@@ -96,21 +122,29 @@ if ($Update) {
     }
     return
 }
-if ((Test-Path -LiteralPath $directory) -or (Get-Service -Name $name -ErrorAction SilentlyContinue)) {
-    throw 'The VRT service or its installation directory already exists.'
+if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+    throw 'The VRT service already exists. Use the update operation.'
 }
+Assert-VrtQuiescent 0
 
-$null = New-Item -Path $directory -ItemType Directory
+$madeDirectory = !(Test-Path -LiteralPath $directory)
+if ($madeDirectory) { $null = New-Item -Path $directory -ItemType Directory }
 $registered = $false
+$copied = @()
 try {
     # Keep LocalSystem binaries writable exclusively by SYSTEM and Administrators.
     Protect-ServiceDirectory
+    foreach ($existing in @($destination, $coreDestination) + @('vrt.new','sing-box.new','vrt.previous','sing-box.previous' | ForEach-Object { Join-Path $directory $_ })) {
+        if (Test-Path -LiteralPath $existing) { throw 'An unregistered VRT installation has binaries or recovery files. Preserve and recover it before reinstalling.' }
+    }
     Copy-Item -LiteralPath $source -Destination $destination
+    $copied += $destination
     Copy-Item -LiteralPath $SingBox -Destination $coreDestination
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $destination).Hash -ne $Sha256) {
+    $copied += $coreDestination
+    if ((Get-VrtSha256 $destination) -ne $Sha256) {
         throw 'The installed copy does not match the expected SHA-256.'
     }
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $coreDestination).Hash -ne $SingBoxSha256) {
+    if ((Get-VrtSha256 $coreDestination) -ne $SingBoxSha256) {
         throw 'The installed sing-box copy does not match the expected SHA-256.'
     }
     New-Service -Name $name -DisplayName 'VRT Connect Network Service' `
@@ -119,16 +153,25 @@ try {
     $registered = $true
     sc.exe failure $name reset= 86400 actions= restart/1000/restart/2000/restart/10000 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not set SCM recovery actions.' }
-    Start-Service -Name $name
+    Start-VerifiedService
 } catch {
+    if ($registered) {
+        $failure = $_.Exception.Message
+        try {
+            if ((Get-Service -Name $name).Status -ne 'Stopped') {
+                Stop-Service -Name $name
+                (Get-Service -Name $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
+            }
+            & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'SCM could not remove the failed registration.' }
+            $registered = $false
+        } catch {
+            throw "New VRT service failed: $failure. Cleanup failed: $($_.Exception.Message)"
+        }
+    }
     if (-not $registered) {
-        if (Test-Path -LiteralPath $destination) {
-            Remove-Item -LiteralPath $destination
-        }
-        if (Test-Path -LiteralPath $coreDestination) {
-            Remove-Item -LiteralPath $coreDestination
-        }
-        Remove-Item -LiteralPath $directory
+        foreach ($file in $copied) { Remove-Item -LiteralPath $file }
+        if ($madeDirectory) { Remove-Item -LiteralPath $directory }
     }
     throw
 }

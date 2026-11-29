@@ -1,16 +1,12 @@
+#Requires -Version 5.1
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param(
-    [string] $LogPath,
-    [switch] $Force
-)
+param()
 
 $ErrorActionPreference = 'Stop'
-if (-not $LogPath) {
-    $LogPath = Join-Path $env:TEMP 'VRTConnect-service-uninstall.log'
-}
-$log = $LogPath
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+. (Join-Path $PSScriptRoot 'VrtInstallerCommon.ps1')
+$log = New-VrtInstallerLog 'uninstall'
+Write-Output "Log: $log"
 $name = 'VRTConnectTunnel'
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles) }
 $directory = Join-Path $programFiles 'VRT Connect Service'
@@ -21,24 +17,31 @@ function Write-Log([string] $Message) {
 }
 
 try {
-    $service = Get-CimInstance Win32_Service -Filter "Name = '$name'" -ErrorAction SilentlyContinue
+    $service = Get-CimInstance Win32_Service -Filter "Name = '$name'"
     if (-not $service) {
         Write-Log 'No VRT service is registered.'
         exit 0
     }
-    if ($service.PathName -notlike '*VRT Connect Service\vrt.exe*') {
+    $image = '"{0}" tun-service ' -f (Join-Path $directory 'vrt.exe')
+    if ($service.StartName -ne 'LocalSystem' -or $service.PathName -notmatch ('^' + [regex]::Escape($image) + 'S-1-\d+(?:-\d+)+$')) {
         throw 'The installed VRTConnectTunnel service does not belong to VRT Connect.'
     }
 
-    $active = @(Get-CimInstance Win32_NetworkAdapter -ErrorAction SilentlyContinue |
-        Where-Object { $_.NetConnectionID -like 'vrt-*' })
-    if ($active.Count -gt 0 -and -not $Force) {
-        throw 'An active VRT tunnel was detected. Stop it before removing the service.'
+    Assert-VrtQuiescent $service.ProcessId
+    $ownedFiles = @('vrt.exe', 'sing-box.exe')
+    $item = Get-Item -LiteralPath $directory
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.FullName -ne $directory) {
+        throw 'The VRT service directory is not its expected physical path.'
+    }
+    foreach ($file in $ownedFiles) {
+        if ((Get-Item -LiteralPath (Join-Path $directory $file)).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'A VRT service binary is a reparse point.'
+        }
     }
 
     if ($service.State -ne 'Stopped') {
         Write-Log 'Stopping the VRT service.'
-        Stop-Service -Name $name -Force
+        Stop-Service -Name $name
         $deadline = (Get-Date).AddSeconds(30)
         do {
             Start-Sleep -Milliseconds 250
@@ -55,26 +58,20 @@ try {
     $deadline = (Get-Date).AddSeconds(15)
     do {
         Start-Sleep -Milliseconds 250
-        $remaining = Get-CimInstance Win32_Service -Filter "Name = '$name'" -ErrorAction SilentlyContinue
+        $remaining = Get-CimInstance Win32_Service -Filter "Name = '$name'"
     } while ($remaining -and (Get-Date) -lt $deadline)
     if ($remaining) {
         throw "The VRT service is still registered (sc.exe exit $deleteCode)."
     }
 
-    if (Test-Path -LiteralPath $directory) {
-        $item = Get-Item -LiteralPath $directory
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw 'The VRT service directory cannot be a reparse point.'
-        }
-        if ($item.FullName -ne $directory) {
-            throw 'The VRT service directory path is unexpected.'
-        }
-        Remove-Item -LiteralPath $directory -Recurse -Force
+    foreach ($file in $ownedFiles) { Remove-Item -LiteralPath (Join-Path $directory $file) }
+    if (!(Get-ChildItem -LiteralPath $directory -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $directory
     }
-    Write-Log 'VRT service and its installation directory removed.'
+    Write-Log 'VRT service and binaries removed. Other files were preserved.'
     exit 0
 } catch {
     Write-Log ('ERROR: {0}' -f $_.Exception.Message)
-    Write-Error $_.Exception.Message
+    [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 }

@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Service setup computes SHA-256 through .NET, including when Windows PowerShell cannot resolve `Get-FileHash`. Setup requires successful service registration and verifies that the installed client and core match the service payload. Errors and recovery snapshots persist under `Program Files\VRT Connect Installer Logs`.
+- Setup creates one common launcher per location and removes older doubled-extension shortcuts only after checking their targets. Existing portable binaries and per-user data stay in place. An existing legacy `%LOCALAPPDATA%\VRTConnect` data directory remains usable.
 - Keep the Ratatui buffers and the Windows terminal viewport in sync through resize bursts, including when the window returns to the previous dimensions. Reset stale mouse coordinates and repaint the viewport only when its contents have been invalidated.
 - Preserve complete graphemes in clipped text fields and prevent wide characters behind a dialog from overwriting its border. The interface still uses Unicode borders and Braille charts.
 - The desktop shortcut is created on the common desktop, so an over-the-shoulder UAC elevation no longer places it on the elevating administrator's desktop.

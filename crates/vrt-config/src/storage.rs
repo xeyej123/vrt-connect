@@ -33,6 +33,11 @@ impl Storage {
         let base = directories::ProjectDirs::from("tech", "VRT", "VRTConnect")
             .map(|d| d.data_local_dir().to_path_buf())
             .unwrap_or_else(|| PathBuf::new().join("VRTConnect"));
+        #[cfg(windows)]
+        let base = match directories::BaseDirs::new() {
+            Some(dirs) => existing_root(base, &dirs.data_local_dir().join("VRTConnect"))?,
+            None => base,
+        };
         Self::open_at(base)
     }
 
@@ -164,9 +169,64 @@ impl Storage {
     }
 }
 
+#[cfg(any(windows, test))]
+fn existing_root(preferred: PathBuf, legacy: &Path) -> Result<PathBuf, StorageError> {
+    fn has_data(root: &Path) -> Result<bool, StorageError> {
+        for entry in [
+            "config.json",
+            "config.json.bak",
+            "subscriptions",
+            "secrets",
+            "themes",
+        ] {
+            let path = root.join(entry);
+            let result = if entry.ends_with(".json") || entry.ends_with(".bak") {
+                fs::metadata(&path).map(|metadata| metadata.is_file())
+            } else {
+                fs::read_dir(&path)
+                    .and_then(|mut entries| entries.next().transpose().map(|entry| entry.is_some()))
+            };
+            match result {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(StorageError::Io {
+                        path: path.display().to_string(),
+                        source,
+                    });
+                }
+            }
+        }
+        Ok(false)
+    }
+    if !has_data(&preferred)? && has_data(legacy)? {
+        return Ok(legacy.to_owned());
+    }
+    Ok(preferred)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_user_data_selects_one_root_without_copying() {
+        let (_, dir) = tmp_storage();
+        let canonical = dir.join("canonical");
+        let legacy = dir.join("legacy");
+        fs::create_dir_all(canonical.join("subscriptions")).unwrap();
+        fs::create_dir_all(legacy.join("secrets")).unwrap();
+        fs::write(legacy.join("secrets/device-id"), "fixture").unwrap();
+        assert_eq!(existing_root(canonical.clone(), &legacy).unwrap(), legacy);
+        assert!(!canonical.join("secrets").exists());
+        fs::write(canonical.join("config.json"), "{}").unwrap();
+        assert_eq!(
+            existing_root(canonical.clone(), &legacy).unwrap(),
+            canonical
+        );
+        assert!(legacy.join("secrets/device-id").is_file());
+    }
 
     fn tmp_storage() -> (Storage, PathBuf) {
         let dir = std::env::temp_dir().join(format!("vrt-test-{}", rand_suffix()));
