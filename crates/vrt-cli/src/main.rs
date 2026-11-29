@@ -281,12 +281,38 @@ async fn run(args: Args) -> Result<()> {
             emit(json!({"status": "stopped"}), json_mode)
         }
         None if !json_mode && std::io::stdout().is_terminal() && std::io::stdin().is_terminal() => {
+            #[cfg(windows)]
+            acquire_tui_instance()?;
             vrt_tui::run(manager, settings, store, storage).await?;
             Ok(())
         }
         None => bail!("an interactive terminal or a subcommand is required; see vrt --help"),
         _ => unreachable!("dispatched above"),
     }
+}
+
+/// A TUI process holds this mutex for its lifetime. The installer uses the
+/// same name through AppMutex, and a second interactive instance exits with a
+/// clear error instead of competing for the service session and local ports.
+#[cfg(windows)]
+fn acquire_tui_instance() -> Result<()> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::PCWSTR;
+
+    let name: Vec<u16> = "Local\\VRTConnectTui\0".encode_utf16().collect();
+    let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }
+        .map_err(|error| anyhow::anyhow!("could not create the instance mutex: {error}"))?;
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        bail!("VRT Connect is already running in this Windows session");
+    }
+    // HANDLE has no Drop implementation: the kernel object stays alive until
+    // the process exits, which is the lifetime we need for the lock.
+    let _ = handle;
+    Ok(())
 }
 
 fn subscription_fetcher(storage: &Storage) -> Result<SubscriptionFetcher> {

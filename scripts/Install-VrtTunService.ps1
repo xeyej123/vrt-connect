@@ -19,7 +19,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $name = 'VRTConnectTunnel'
-$programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+$programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles) }
 $directory = Join-Path $programFiles 'VRT Connect Service'
 $destination = Join-Path $directory 'vrt.exe'
 $coreDestination = Join-Path $directory 'sing-box.exe'
@@ -49,27 +49,50 @@ if ($Update) {
             throw 'A service executable cannot be a reparse point.'
         }
     }
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $coreDestination).Hash -ne $SingBoxSha256) {
-        throw 'The installed sing-box copy does not match the expected SHA-256.'
-    }
     $staged = Join-Path $directory 'vrt.new'
+    $coreStaged = Join-Path $directory 'sing-box.new'
     $backup = Join-Path $directory 'vrt.previous'
-    Copy-Item -LiteralPath $source -Destination $staged
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $staged).Hash -ne $Sha256) {
-        Remove-Item -LiteralPath $staged
-        throw 'The staged copy does not match the expected SHA-256.'
-    }
-    Stop-Service -Name $name
-    try {
-        [IO.File]::Replace($staged, $destination, $backup)
-        Start-Service -Name $name
-        Remove-Item -LiteralPath $backup
-    } catch {
-        if (Test-Path -LiteralPath $backup) {
-            [IO.File]::Replace($backup, $destination, $null)
+    $coreBackup = Join-Path $directory 'sing-box.previous'
+    foreach ($stale in $staged, $coreStaged, $backup, $coreBackup) {
+        if (Test-Path -LiteralPath $stale) {
+            Remove-Item -LiteralPath $stale -Force
         }
-        Start-Service -Name $name -ErrorAction SilentlyContinue
-        throw
+    }
+    Copy-Item -LiteralPath $source -Destination $staged
+    Copy-Item -LiteralPath $SingBox -Destination $coreStaged
+    try {
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $staged).Hash -ne $Sha256) {
+            throw 'The staged VRT copy does not match the expected SHA-256.'
+        }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $coreStaged).Hash -ne $SingBoxSha256) {
+            throw 'The staged sing-box copy does not match the expected SHA-256.'
+        }
+        Stop-Service -Name $name
+        try {
+            [IO.File]::Replace($staged, $destination, $backup)
+            [IO.File]::Replace($coreStaged, $coreDestination, $coreBackup)
+            Start-Service -Name $name
+        } catch {
+            if (Test-Path -LiteralPath $backup) {
+                [IO.File]::Replace($backup, $destination, $null)
+            }
+            if (Test-Path -LiteralPath $coreBackup) {
+                [IO.File]::Replace($coreBackup, $coreDestination, $null)
+            }
+            Start-Service -Name $name -ErrorAction SilentlyContinue
+            throw
+        }
+    } finally {
+        foreach ($temp in $staged, $coreStaged) {
+            if (Test-Path -LiteralPath $temp) {
+                Remove-Item -LiteralPath $temp -Force
+            }
+        }
+    }
+    foreach ($old in $backup, $coreBackup) {
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        }
     }
     return
 }
