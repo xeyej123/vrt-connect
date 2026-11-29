@@ -286,8 +286,15 @@ async fn run(args: Args) -> Result<()> {
                 acquire_tui_instance()?;
                 set_console_title();
             }
-            vrt_tui::run(manager, settings, store, storage).await?;
-            Ok(())
+            let result = vrt_tui::run(manager, settings, store, storage).await;
+            if let Err(error) = &result {
+                eprintln!("{error:#}");
+            }
+            // The interactive client owns the singleton mutex and may have
+            // aborted a slow stop task. Exit the process explicitly instead of
+            // letting a lingering Tokio blocking thread keep vrt.exe alive and
+            // block the next launch.
+            std::process::exit(if result.is_ok() { 0 } else { 1 });
         }
         None => bail!("an interactive terminal or a subcommand is required; see vrt --help"),
         _ => unreachable!("dispatched above"),

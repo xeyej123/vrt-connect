@@ -159,6 +159,9 @@ impl Setting {
     }
 }
 
+const SHUTDOWN_START_GRACE: Duration = Duration::from_secs(2);
+const SHUTDOWN_STOP_TIMEOUT: Duration = Duration::from_secs(8);
+
 const PROTOCOLS: [Protocol; 9] = [
     Protocol::Vless,
     Protocol::Vmess,
@@ -810,22 +813,52 @@ impl App {
         if let Some(task) = self.latency.take() {
             task.abort();
         }
+        if let Some(task) = self.files.take() {
+            task.abort();
+        }
+        if let Some(task) = self.processes.take() {
+            task.abort();
+        }
         self.clear_observation();
-        if let Some(task) = self.start.take()
-            && let Ok(Ok(session)) = task.await
-        {
-            self.session = Some(session);
+
+        // A start request owns the service pipe until it resolves. Give it a
+        // short grace period so a just-started tunnel can be stopped cleanly,
+        // then abandon it: the process must not stay alive just because the
+        // service is slow to answer.
+        if let Some(mut task) = self.start.take() {
+            tokio::select! {
+                result = &mut task => {
+                    if let Ok(Ok(session)) = result {
+                        self.session = Some(session);
+                    }
+                }
+                _ = tokio::time::sleep(SHUTDOWN_START_GRACE) => {
+                    task.abort();
+                    let _ = task.await;
+                }
+            }
         }
-        if let Some(task) = self.stop.take()
-            && !task.await.unwrap_or(false)
-        {
-            return Err(io::Error::other(self.t(Text::StopFailed)));
-        }
+
         self.disconnect();
-        if let Some(task) = self.stop.take()
-            && !task.await.unwrap_or(false)
-        {
-            return Err(io::Error::other(self.t(Text::StopFailed)));
+        if let Some(task) = self.stop.take() {
+            let mut task = task;
+            tokio::select! {
+                result = &mut task => {
+                    match result {
+                        Ok(true) => {}
+                        Ok(false) => return Err(io::Error::other(self.t(Text::StopFailed))),
+                        Err(error) => return Err(io::Error::other(error)),
+                    }
+                }
+                _ = tokio::time::sleep(SHUTDOWN_STOP_TIMEOUT) => {
+                    task.abort();
+                    let _ = task.await;
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "VRT shutdown timed out; exiting and letting the service recover",
+                    ));
+                }
+            }
         }
         Ok(())
     }
