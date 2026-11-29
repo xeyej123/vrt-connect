@@ -1,6 +1,6 @@
 # Third-party notices
 
-VRT Connect 0.1.0-alpha.1 is distributed with unmodified third-party binaries and dynamically uses permissively licensed Rust crates. This file records the components, versions, licenses, verification hashes and source locations.
+VRT Connect 0.1.0-alpha.2 is distributed with unmodified third-party binaries and dynamically uses permissively licensed Rust crates. This file records the components, versions, licenses, verification hashes and source locations.
 
 VRT Connect is an independent project. It is not affiliated with or endorsed by SagerNet, the sing-box project, XTLS, Xray-core, WireGuard LLC or the Wintun project.
 
@@ -44,7 +44,7 @@ The Windows installer additionally places an unmodified copy at `wintun\wintun.d
 
 ## GPL source offer
 
-VRT Connect 0.1.0-alpha.1 conveys unmodified sing-box 1.14.5 and GPL-3.0-only geo data. Corresponding source code is available at the upstream tags listed above. In addition, Vector Runtime Technologies will provide the complete corresponding source code for these components to any recipient, on request through the repository issue tracker, for at least three years from the release date (2026-11-29), at no charge beyond the cost of physical media if physical delivery is requested.
+VRT Connect 0.1.0-alpha.2 conveys unmodified sing-box 1.14.5 and GPL-3.0-only geo data. Corresponding source code is available at the upstream tags listed above. In addition, Vector Runtime Technologies will provide the complete corresponding source code for these components to any recipient, on request through the repository issue tracker, for at least three years from the release date (2026-11-29), at no charge beyond the cost of physical media if physical delivery is requested.
 
 VRT Connect's own source code is published in this repository under GPL-3.0-or-later.
 

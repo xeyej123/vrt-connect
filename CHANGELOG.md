@@ -4,15 +4,27 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
-## [Unreleased]
+## [0.1.0-alpha.2] - 2026-11-29
 
 ### Added
 
-- Native Inno Setup installer for Windows x64: installation under `Program Files\VRT Connect`, English and Russian wizard, optional desktop shortcut, Start menu and Apps & Features entry, optional launch after installation, service registration/update, upgrade and uninstall.
+- Native Inno Setup installer for Windows x64: installation under `Program Files\VRT Connect`, English and Russian wizard, optional common desktop shortcut, Start menu and Apps & Features entry, optional launch after installation, service registration/update, upgrade and uninstall.
 - Embedded VRT icon and Windows VERSIONINFO resource in `vrt.exe`.
 - Single-instance TUI mutex, also checked by the installer through `AppMutex`.
 - Service wrappers for setup and uninstall that reuse the protected `Install-VrtTunService.ps1` mechanism and detect active tunnels.
 - Branded dark installer wizard using the VRT logo and the black/teal palette.
+- Reproducible `Build-Installer.ps1` and `Build-Portable.ps1` scripts, producing the setup executable and the portable ZIP with SHA-256 manifests.
+
+### Fixed
+
+- The desktop shortcut is created on the common desktop, so an over-the-shoulder UAC elevation no longer places it on the elevating administrator's desktop.
+- Service upgrades now replace `sing-box.exe` together with `vrt.exe`, with SHA-256 validation, backup and rollback.
+- New service registrations grant the interactive console user's SID instead of the elevating administrator's SID.
+- A second interactive TUI instance exits with a clear error instead of competing for local ports and the tunnel session.
+
+### Changed
+
+- Version bumped to `0.1.0-alpha.2`; the installer and portable ZIP are rebuilt from the same verified payload.
 
 ### Security
 
