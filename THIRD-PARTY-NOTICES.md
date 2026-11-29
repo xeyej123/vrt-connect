@@ -12,7 +12,7 @@ VRT Connect is an independent project. It is not affiliated with or endorsed by 
 | Xray-core (`xray.exe`) | 26.11.9 | `1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185` | MPL-2.0 | [XTLS/Xray-core v26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9) |
 | IPv4 geo data (`geoip.dat`) | 202611262204 | `9DC8E7DE8DB8300CE27B606F4A30632265713D2F33BCC568C0D2C44C825C8687` | GPL-3.0-only | [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/tag/202611262204) |
 | Geosite data (`geosite.dat`) | 202611262204 | `3F0A3587C23AD94855C839BF5429FFBD7ABA752D14757F2EBC340CB262395624` | GPL-3.0-only | [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/tag/202611262204) |
-| Wintun DLL (embedded in sing-box) | 0.14.1 (amd64) | `E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE` | Wintun Prebuilt Binaries License | [wintun.net/builds](https://www.wintun.net/builds/wintun-0.14.1.zip), [sing-tun revision](https://github.com/SagerNet/sing-tun/tree/adc31e26d330/internal/wintun) |
+| Wintun DLL (embedded in sing-box, shipped as `wintun\wintun.dll` by the installer) | 0.14.1 (amd64) | `E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE` | Wintun Prebuilt Binaries License | [wintun.net/builds](https://www.wintun.net/builds/wintun-0.14.1.zip), [sing-tun revision](https://github.com/SagerNet/sing-tun/tree/adc31e26d330/internal/wintun) |
 
 Full license texts are in the `licenses/third-party/` directory:
 
@@ -38,7 +38,9 @@ Xray-core is licensed under the Mozilla Public License 2.0. VRT Connect redistri
 
 ### Wintun
 
-sing-box embeds an unmodified Wintun 0.14.1 `wintun.dll` for the amd64 target. Wintun is Copyright (C) WireGuard LLC. The prebuilt binary is distributed under the Wintun Prebuilt Binaries License, which permits distribution alongside software that uses the Wintun API; VRT Connect does not call the Wintun API directly. VRT Connect does not modify, extract, reverse engineer or separately redistribute the DLL.
+sing-box embeds an unmodified Wintun 0.14.1 `wintun.dll` for the amd64 target. Wintun is Copyright (C) WireGuard LLC. The prebuilt binary is distributed under the Wintun Prebuilt Binaries License, which permits distribution alongside software that uses the Wintun API; VRT Connect does not call the Wintun API directly. VRT Connect does not modify, extract or reverse engineer the DLL.
+
+The Windows installer additionally places an unmodified copy at `wintun\wintun.dll` for inspection and tooling. The active TUN path uses the DLL embedded in sing-box; the separate copy is not loaded by VRT Connect.
 
 ## GPL source offer
 
@@ -48,12 +50,16 @@ VRT Connect's own source code is published in this repository under GPL-3.0-or-l
 
 ## Rust crates
 
-The Windows x64 release binary is built from 251 third-party Rust crates. Every crate declares a permissive license: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CDLA-Permissive-2.0, 0BSD, Unlicense or a disjunction that includes one of these. No dependency declares GPL-only, AGPL, SSPL or an unknown license. Where a crate offers a choice, VRT Connect uses the MIT or Apache-2.0 option.
+The dependency graph for the Windows x64 release build contains 263 third-party Rust crates, including build-time resource and manifest helpers. Every crate declares a permissive license: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CDLA-Permissive-2.0, 0BSD, Unlicense or a disjunction that includes one of these. No dependency declares GPL-only, AGPL, SSPL or an unknown license. Where a crate offers a choice, VRT Connect uses the MIT or Apache-2.0 option.
 
 - Full crate inventory with versions and declared SPDX licenses: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 - Collected license and notice texts from the Cargo registry sources used for the build: [licenses/THIRD-PARTY-LICENSES.txt](licenses/THIRD-PARTY-LICENSES.txt).
 
 Four crates in the resolved dependency graph are target-specific and are not linked into the Windows MSVC build: `r-efi` 5.3.0 and 6.0.0, `winapi-i686-pc-windows-gnu` 0.4.0 and `winapi-x86_64-pc-windows-gnu` 0.4.0. Their license metadata is permissive; their sources and license files are available from crates.io.
+
+## Build and packaging tools
+
+The Windows installer is produced with Inno Setup 6.7.3 (Copyright (C) 1997-2026 Jordan Russell, portions Copyright (C) 2000-2026 Martijn Laan). Inno Setup is free software under its own license; the generated setup executable includes the Inno Setup runtime. See [jrsoftware.org/isinfo.php](https://jrsoftware.org/isinfo.php). Inno Setup is a build tool and is not linked into `vrt.exe`.
 
 ## Verification
 

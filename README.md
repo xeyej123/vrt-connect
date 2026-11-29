@@ -72,6 +72,22 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 
 ## Установка
 
+### Установщик Windows
+
+Нативный установщик Inno Setup ставит VRT Connect в `Program Files\VRT Connect`, регистрирует службу `VRTConnectTunnel`, создаёт ярлыки в меню «Пуск» и по выбору пользователя на рабочем столе, поддерживает русский и английский языки и запуск клиента после установки.
+
+Установщик проверяет, что VRT Connect не запущен, предупреждает перед остановкой активного туннеля, не запускает VPN автоматически и сохраняет `%LOCALAPPDATA%\VRTConnect` при обновлении и удалении.
+
+Сборка установщика:
+
+```powershell
+.\scripts\Build-Installer.ps1
+```
+
+Результат: `dist\installer\VRT-Connect-Setup-x64.exe`. Требуется Inno Setup 6.7 или новее.
+
+Установщик не подписан Authenticode: UAC и SmartScreen могут предупредить о неизвестном издателе. Проверяйте SHA-256 перед запуском.
+
 ### Релизный архив
 
 1. Скачайте `vrt-0.1.0-alpha.1-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).

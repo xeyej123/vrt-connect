@@ -52,6 +52,7 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `dirs-sys` | 0.5.0 | MIT OR Apache-2.0 |
 | `displaydoc` | 0.2.7 | MIT OR Apache-2.0 |
 | `either` | 1.19.0 | MIT OR Apache-2.0 |
+| `embed-resource` | 3.0.12 | MIT |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT |
 | `errno` | 0.3.15 | MIT OR Apache-2.0 |
 | `find-msvc-tools` | 0.1.16 | MIT OR Apache-2.0 |
@@ -141,6 +142,7 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `reqwest` | 0.12.28 | MIT OR Apache-2.0 |
 | `ring` | 0.17.14 | Apache-2.0 AND ISC |
 | `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT |
+| `rustc_version` | 0.4.1 | MIT OR Apache-2.0 |
 | `rustix` | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | `rustls` | 0.23.46 | Apache-2.0 OR ISC OR MIT |
 | `rustls-pki-types` | 1.16.0 | MIT OR Apache-2.0 |
@@ -148,10 +150,12 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 |
 | `ryu` | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 |
+| `semver` | 1.0.28 | MIT OR Apache-2.0 |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_core` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_derive` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
+| `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 |
 | `serde_urlencoded` | 0.7.1 | MIT/Apache-2.0 |
 | `serde_yaml_ng` | 0.10.0 | MIT |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 |
@@ -181,6 +185,10 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `tokio-macros` | 2.7.2 | MIT |
 | `tokio-rustls` | 0.26.6 | MIT OR Apache-2.0 |
 | `tokio-util` | 0.7.20 | MIT |
+| `toml` | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 |
+| `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 |
+| `toml_parser` | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 |
+| `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 |
 | `tower` | 0.5.3 | MIT |
 | `tower-http` | 0.6.11 | MIT |
 | `tower-layer` | 0.3.3 | MIT |
@@ -202,6 +210,8 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `utf8parse` | 0.2.2 | Apache-2.0 OR MIT |
 | `utf_types` | 1.0.0 | Apache-2.0 OR MIT |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 |
+| `vswhom` | 0.1.0 | MIT |
+| `vswhom-sys` | 0.1.3 | MIT |
 | `want` | 0.3.2 | MIT |
 | `wasi` | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | `wasip2` | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -241,6 +251,8 @@ Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.1. All crates listed her
 | `windows_x86_64_gnu` | 0.52.6 | MIT OR Apache-2.0 |
 | `windows_x86_64_gnullvm` | 0.52.6 | MIT OR Apache-2.0 |
 | `windows_x86_64_msvc` | 0.52.6 | MIT OR Apache-2.0 |
+| `winnow` | 1.0.5 | MIT |
+| `winreg` | 0.56.0 | MIT |
 | `wit-bindgen` | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | `writeable` | 0.6.4 | Unicode-3.0 |
 | `yoke` | 0.8.4 | Unicode-3.0 |

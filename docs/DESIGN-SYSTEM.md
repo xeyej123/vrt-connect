@@ -9,6 +9,7 @@ VRT Connect is a terminal product. The interface must stay legible, quiet and fu
 - Tagline: **BEYOND THE INTERFACE**
 - ASCII logo: [`assets/ascii/vrt.txt`](../assets/ascii/vrt.txt). Do not replace it with an image logo in terminal surfaces.
 - Application icon: [`assets/vrt.ico`](../assets/vrt.ico), a multi-size ICO (16, 24, 32, 48, 64, 128, 256 px). Source artwork: [`assets/vrt-logo.png`](../assets/vrt-logo.png).
+- Installer: Inno Setup 6.7 with `WizardStyle=modern dark`, system fonts and no additional GUI framework. The branded wizard panel uses the black `#070809` background, the VRT logo and the teal `#52D8C5` accent only where Inno Setup permits custom imagery.
 - Voice: direct, technical, no marketing superlatives, no emoji.
 
 ## Brand palette

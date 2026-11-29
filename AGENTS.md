@@ -10,7 +10,10 @@ cargo build --release       # release EXE: target/release/vrt.exe
 cargo fmt --all             # format (required before commit)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace      # unit + integration tests
+.\scripts\Build-Installer.ps1  # Inno Setup 6.7+, output dist\installer\VRT-Connect-Setup-x64.exe
 ```
+
+The installer source is `installer/VRT-Connect.iss`; `dist/` is generated and gitignored. The installer embeds the VRT icon in `vrt.exe` through `crates/vrt-cli/build.rs` and `vrt.rc`. Never run the setup or stop the VRT service during routine builds.
 
 Builds use the MSVC toolchain from Visual Studio Build Tools 2022 (MSVC 14.44 or newer) with the Windows 11 SDK. If `link.exe` is not found, initialize the developer shell via `VsDevCmd.bat`/`vcvars64.bat` in the same command as cargo.
 

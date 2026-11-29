@@ -72,6 +72,22 @@ The interface ships in English and Russian. All user-facing strings live in the 
 
 ## Installation
 
+### Windows installer
+
+The native Inno Setup installer places VRT Connect in `Program Files\VRT Connect`, registers the `VRTConnectTunnel` service, creates Start menu shortcuts and an optional desktop shortcut, supports English and Russian, and can launch the client after installation.
+
+The installer checks that VRT Connect is not running, asks before stopping an active tunnel, does not start the VPN automatically, and preserves `%LOCALAPPDATA%\VRTConnect` on upgrade and uninstall.
+
+Build the installer with:
+
+```powershell
+.\scripts\Build-Installer.ps1
+```
+
+Output: `dist\installer\VRT-Connect-Setup-x64.exe`. Inno Setup 6.7 or newer is required.
+
+The installer is not Authenticode-signed: UAC and SmartScreen may warn about an unknown publisher. Verify the SHA-256 before running it.
+
 ### Release archive
 
 1. Download `vrt-0.1.0-alpha.1-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).

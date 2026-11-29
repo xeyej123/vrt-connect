@@ -4,6 +4,21 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [Unreleased]
+
+### Added
+
+- Native Inno Setup installer for Windows x64: installation under `Program Files\VRT Connect`, English and Russian wizard, optional desktop shortcut, Start menu and Apps & Features entry, optional launch after installation, service registration/update, upgrade and uninstall.
+- Embedded VRT icon and Windows VERSIONINFO resource in `vrt.exe`.
+- Single-instance TUI mutex, also checked by the installer through `AppMutex`.
+- Service wrappers for setup and uninstall that reuse the protected `Install-VrtTunService.ps1` mechanism and detect active tunnels.
+- Branded dark installer wizard using the VRT logo and the black/teal palette.
+
+### Security
+
+- Setup warns before stopping an active tunnel and refuses silent service changes while VRT Connect is running or a tunnel is active.
+- Uninstall removes only the VRT service, installed files and shortcuts, and preserves subscriptions, profiles, settings, HWID and themes in `%LOCALAPPDATA%\VRTConnect`.
+
 ## [0.1.0-alpha.1] - 2026-11-29
 
 First public alpha release of VRT Connect by Vector Runtime Technologies.
