@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.2"
+#define AppVersion "0.1.0-alpha.3"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
 #define PayloadDir "..\dist\installer-payload"
@@ -17,8 +17,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.2
-VersionInfoProductVersion=0.1.0.2
+VersionInfoVersion=0.1.0.3
+VersionInfoProductVersion=0.1.0.3
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
@@ -179,9 +179,13 @@ begin
   if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
   Candidate := ExpandConstant('{localappdata}\Programs\VRTConnect-alpha2\vrt.exe');
   if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
+  Candidate := ExpandConstant('{localappdata}\Programs\VRTConnect-alpha3\vrt.exe');
+  if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
   Candidate := ExpandConstant('{localappdata}\Programs\vrt-connect\vrt.exe');
   if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
   Candidate := ExpandConstant('{localappdata}\Programs\vrt-connect-alpha2\vrt.exe');
+  if FileExists(Candidate) then begin Result := ExtractFileDir(Candidate); Exit; end;
+  Candidate := ExpandConstant('{localappdata}\Programs\vrt-connect-alpha3\vrt.exe');
   if FileExists(Candidate) then Result := ExtractFileDir(Candidate);
 end;
 

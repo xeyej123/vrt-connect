@@ -1,23 +1,27 @@
 ```text
-\   /  |--.  --+--
- \ /   |--'    |
-  V    |  \    |
+##   ## ######  ######
+##   ## ##   ##   ##
+##   ## ######    ##
+ ## ##  ## ##     ##
+  ###   ##  ##    ##
 ```
 
 # VRT Connect
+
+<img src="assets/vrt-logo.png" alt="VRT Connect" width="720">
 
 **BEYOND THE INTERFACE**
 
 [Русский](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha.2-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.0--alpha.3-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#requirements)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#build-from-source)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
 
 > A lightweight, native Rust VPN client with terminal UI, system-wide TUN and per-application split tunneling.
 
-**Public alpha `v0.1.0-alpha.2`.** Windows 11 x64 only. Read [Alpha limitations](#alpha-limitations) before connecting.
+**Public alpha `v0.1.0-alpha.3`.** Windows 11 x64 only. Read [Alpha limitations](#alpha-limitations) before connecting.
 
 ---
 
@@ -92,17 +96,17 @@ The portable archive is built from the same payload:
 .\scripts\Build-Portable.ps1
 ```
 
-Output: `dist\portable\vrt-0.1.0-alpha.2-windows-x64.zip` and `SHA256SUMS.txt`.
+Output: `dist\portable\vrt-0.1.0-alpha.3-windows-x64.zip` and `SHA256SUMS.txt`.
 
 The installer is not Authenticode-signed: UAC and SmartScreen may warn about an unknown publisher. Verify the SHA-256 before running it.
 
 ### Release archive
 
-1. Download `vrt-0.1.0-alpha.2-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).
+1. Download `vrt-0.1.0-alpha.3-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).
 2. Verify the archive:
 
    ```powershell
-   Get-FileHash .\vrt-0.1.0-alpha.2-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\vrt-0.1.0-alpha.3-windows-x64.zip -Algorithm SHA256
    ```
 
    The hash must match the value in `SHA256SUMS.txt`.
@@ -113,7 +117,7 @@ The installer is not Authenticode-signed: UAC and SmartScreen may warn about an 
 The archive layout is:
 
 ```text
-vrt-0.1.0-alpha.2-windows-x64\
+vrt-0.1.0-alpha.3-windows-x64\
   vrt.exe
   cores\
     sing-box\1.14.5\sing-box.exe

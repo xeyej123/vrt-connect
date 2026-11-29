@@ -354,7 +354,8 @@ fn acquire_tui_instance() -> Result<()> {
 
 #[cfg(windows)]
 fn set_console_title() {
-    use windows::Win32::System::Console::SetConsoleTitleW;
+    use windows::Win32::System::Console::{GetConsoleWindow, SetConsoleTitleW};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
     use windows::core::PCWSTR;
 
     let title: Vec<u16> = "VRT Connect — BEYOND THE INTERFACE\0"
@@ -362,6 +363,11 @@ fn set_console_title() {
         .collect();
     unsafe {
         let _ = SetConsoleTitleW(PCWSTR(title.as_ptr()));
+        let window = GetConsoleWindow();
+        if !window.is_invalid() {
+            let _ = ShowWindow(window, SW_RESTORE);
+            let _ = SetForegroundWindow(window);
+        }
     }
 }
 

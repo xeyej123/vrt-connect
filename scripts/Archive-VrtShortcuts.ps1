@@ -12,8 +12,10 @@ function Test-PortableTarget([string] $Target, [string] $Arguments) {
     $portableRoots = @(
         (Join-Path $env:LOCALAPPDATA 'Programs\VRTConnect\'),
         (Join-Path $env:LOCALAPPDATA 'Programs\VRTConnect-alpha2\'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\VRTConnect-alpha3\'),
         (Join-Path $env:LOCALAPPDATA 'Programs\vrt-connect\'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\vrt-connect-alpha2\')
+        (Join-Path $env:LOCALAPPDATA 'Programs\vrt-connect-alpha2\'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\vrt-connect-alpha3\')
     )
     foreach ($root in $portableRoots) {
         if ($Target -and $Target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return $true }

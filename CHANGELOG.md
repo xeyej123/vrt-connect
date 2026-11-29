@@ -4,6 +4,24 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.3] - 2026-11-29
+
+### Added
+
+- New QUEEN-inspired pixel wordmark and `VRT` icon: a hand-built 7×9 block font, cyan-to-pink gradient, layered offset outlines, multi-resolution ICO, refreshed Inno wizard artwork and a matching ASCII mark.
+- The interactive client restores and activates its console window on startup, so a launch is visible even when the shortcut opens behind another window.
+
+### Fixed
+
+- TUI shutdown is bounded: a pending start gets a two-second grace, a stop gets at most eight seconds, background file/process tasks are aborted, and the client exits explicitly after terminal restoration. Closing the window no longer leaves `vrt.exe` holding the singleton and blocking a second launch.
+- Includes the installer repairs that followed alpha.2: the pre-install state check no longer runs WMI inside Inno, only `Up` `vrt-*` adapters count as an active tunnel, service queries use SCM/`sc.exe`, SHA-256 uses .NET, and 32-bit PowerShell resolves the 64-bit Program Files path.
+- Shortcuts use the installed client through `conhost`; a verified installation archives a personal portable or duplicate shortcut instead of deleting it. The actual data root is `%LOCALAPPDATA%\VRT\VRTConnect\data`, with the legacy tree used only when the new root is empty.
+
+### Changed
+
+- Version bumped to `0.1.0-alpha.3`; the installer and portable ZIP are rebuilt from the same verified payload.
+- Old portable/build artifacts on this workstation were removed; current user data, the service and rollback snapshots were preserved.
+
 ## [0.1.0-alpha.2] - 2026-11-29
 
 ### Added
