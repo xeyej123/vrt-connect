@@ -64,6 +64,7 @@ impl App {
                     self.input(InputKind::Rename(id), title);
                 }
             }
+            (Page::Profiles, KeyCode::Char('g')) => self.cycle_flag_style(),
             (Page::Profiles, KeyCode::Char('s')) => {
                 self.sort = match self.sort {
                     Sort::Country => Sort::Name,
@@ -481,6 +482,15 @@ impl App {
                 }
                 return;
             }
+            Setting::Flags => {
+                let style = cycle(&crate::flags::FlagStyle::ALL, &self.flag_style, forward)
+                    .unwrap_or(crate::flags::FlagStyle::Half);
+                settings.flag_style = style.as_str().to_owned();
+                if self.save(settings, Text::SettingsSaved) {
+                    self.flag_style = style;
+                }
+                return;
+            }
             Setting::Doh | Setting::Socks | Setting::Http | Setting::Mtu => {
                 if edit {
                     let current = match setting {
@@ -532,6 +542,7 @@ impl App {
                 "Русский"
             }
             .into(),
+            Setting::Flags => self.flag_style.label().to_owned(),
         }
     }
     fn confirm(&mut self, confirm: Confirm) {

@@ -215,7 +215,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
             KeyCode::Up => app.move_row(-1),
             KeyCode::Down => app.move_row(1),
             KeyCode::Char(' ') => app.toggle_selected_group(),
-            KeyCode::Char('g') => app.flag_style = app.flag_style.next(),
+            KeyCode::Char('g') => app.cycle_flag_style(),
             KeyCode::Char(ch) => match preview_dialog(ch) {
                 Some(dialog) => app.dialog = Some(dialog),
                 None => return false,
@@ -244,7 +244,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::ProfileRow;
+    use crate::app::{ProfileRow, Setting};
     use crate::flags::FlagStyle;
     use ratatui::{Terminal, backend::TestBackend};
     use unicode_width::UnicodeWidthStr;
@@ -330,6 +330,84 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("provider rename did not reach the group");
+    }
+
+    #[tokio::test]
+    async fn flag_style_keyboard_and_settings_persist_across_restart() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        assert_eq!(app.flag_style, FlagStyle::Half);
+        app.set_page(Page::Profiles);
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('g'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.flag_style, FlagStyle::Chips);
+        let storage = Storage::open_at(scratch.0.clone()).unwrap();
+        assert_eq!(storage.load_settings().unwrap().flag_style, "chips");
+        let store = SubscriptionStore::open(&storage.subscriptions_dir()).unwrap();
+        let restarted = App::new(
+            vrt_core::CoreManager::new(None, None, storage.state_dir()),
+            storage.load_settings().unwrap(),
+            store,
+            storage,
+        );
+        assert_eq!(restarted.flag_style, FlagStyle::Chips);
+
+        app.set_page(Page::Settings);
+        let index = Setting::ALL
+            .iter()
+            .position(|setting| matches!(setting, Setting::Flags))
+            .unwrap();
+        app.tables[Page::Settings.index()].select(Some(index));
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Right,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.flag_style, FlagStyle::Fractional);
+        assert_eq!(
+            Storage::open_at(scratch.0.clone())
+                .unwrap()
+                .load_settings()
+                .unwrap()
+                .flag_style,
+            "frac"
+        );
+    }
+
+    #[test]
+    fn profile_list_scales_to_500_servers() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        app.set_page(Page::Profiles);
+        let base = app.profiles[0].clone();
+        app.profiles = (0..500)
+            .map(|index| {
+                let mut profile = base.clone();
+                profile.name = format!("Server {index:03} 🇷🇺");
+                profile.address = format!("10.0.{}.{}", index / 250, index % 250 + 1);
+                profile.port = 20_000 + index as u16;
+                profile
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(app.profile_groups());
+        }
+        let groups = start.elapsed();
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            terminal
+                .draw(|frame| {
+                    view::draw(frame, &mut app);
+                })
+                .unwrap();
+        }
+        let draw = start.elapsed();
+        println!("500 profiles: groups {groups:?}, draw x20 {draw:?}");
+        assert!(groups < std::time::Duration::from_secs(5));
+        assert!(draw < std::time::Duration::from_secs(5));
     }
 
     #[test]

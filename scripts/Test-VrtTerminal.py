@@ -165,8 +165,8 @@ def run_main(exe, idle_redraw):
             assert saw(transcript, 0, b"Velvet VPN", 2), "Velvet provider group missing"
             assert saw(transcript, 0, b"Quattro VPN", 2), "Quattro provider group missing"
             assert saw(transcript, 0, b"Manual profiles", 2), "manual group missing"
+            assert saw(transcript, 0, "▀".encode(), 2), "HALF flag glyph missing"
             for token, label in (
-                ("▀", "HALF"),
                 ("█", "CHIPS"),
                 ("▔", "FRACTIONAL"),
                 ("▀", "MICRO"),

@@ -86,6 +86,9 @@ pub struct AppSettings {
     pub active_profile: Option<String>,
     /// Provider group ids explicitly collapsed by the user.
     pub collapsed_groups: Vec<String>,
+    /// Terminal country-flag presentation: iso, half, chips, frac or micro.
+    #[serde(default = "default_flag_style")]
+    pub flag_style: String,
     pub animations: bool,
     pub reduced_colors: bool,
     pub routing_mode: RoutingMode,
@@ -115,6 +118,10 @@ pub struct CorePaths {
     pub xray: Option<String>,
 }
 
+fn default_flag_style() -> String {
+    "half".into()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -123,6 +130,7 @@ impl Default for AppSettings {
             theme: "default".into(),
             active_profile: None,
             collapsed_groups: Vec::new(),
+            flag_style: default_flag_style(),
             animations: true,
             reduced_colors: false,
             routing_mode: RoutingMode::default(),

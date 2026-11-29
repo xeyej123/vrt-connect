@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Collapsible subscription/provider groups keyed by the stable subscription id, with user titles, server counts, expanded markers and an active-server marker that remains visible when collapsed.
 - Space and mouse toggling, persistent collapsed state in settings, and `N` subscription rename with a separate custom title that survives updates.
 - Country, name, protocol and latency sorting inside each provider group without mixing providers.
+- HALF is the default flag style. All five styles (ISO, HALF, CHIPS, FRAC, MICRO) are persisted in settings and can be cycled with `G` on Profiles or changed in Settings → Country flags.
+- A 500-profile performance regression covers grouping and rendering; debug/test timings were about 3 ms per grouping pass and 34 ms per 160×40 draw.
 
 ### Fixed
 

@@ -152,9 +152,10 @@ pub enum Setting {
     Mtu,
     Theme,
     Language,
+    Flags,
 }
 impl Setting {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Core,
         Self::Mode,
         Self::Dns,
@@ -165,6 +166,7 @@ impl Setting {
         Self::Mtu,
         Self::Theme,
         Self::Language,
+        Self::Flags,
     ];
     pub fn title(self) -> Text {
         match self {
@@ -178,6 +180,7 @@ impl Setting {
             Self::Mtu => Text::Mtu,
             Self::Theme => Text::Theme,
             Self::Language => Text::Language,
+            Self::Flags => Text::FlagStyle,
         }
     }
 }
@@ -321,6 +324,7 @@ impl App {
         let loaded = vrt_themes::load_theme(&settings.theme, Some(&storage.themes_dir()));
         let invalid = loaded.is_err();
         let theme = loaded.unwrap_or_else(|_| themes[0].clone());
+        let flag_style = FlagStyle::from_str(&settings.flag_style).unwrap_or(FlagStyle::Half);
         let profiles = store.all_servers();
         let mut app = Self {
             page: Page::Dashboard,
@@ -329,7 +333,7 @@ impl App {
             theme,
             store,
             profiles,
-            flag_style: FlagStyle::Iso,
+            flag_style,
             profile_filter: None,
             profile_search: String::new(),
             sort: Sort::Name,
@@ -649,6 +653,19 @@ impl App {
         self.settings = settings;
         self.event(Level::Info, message);
         true
+    }
+    pub fn set_flag_style(&mut self, style: FlagStyle) -> bool {
+        let mut settings = self.settings.clone();
+        settings.flag_style = style.as_str().to_owned();
+        if self.save(settings, Text::SettingsSaved) {
+            self.flag_style = style;
+            true
+        } else {
+            false
+        }
+    }
+    pub fn cycle_flag_style(&mut self) {
+        self.set_flag_style(self.flag_style.next());
     }
     pub fn connect(&mut self) {
         if self.session.is_some() || self.start.is_some() || self.stop.is_some() {

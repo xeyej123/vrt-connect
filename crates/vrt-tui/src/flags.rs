@@ -43,6 +43,22 @@ impl FlagStyle {
         }
     }
 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Iso => "iso",
+            Self::Half => "half",
+            Self::Chips => "chips",
+            Self::Fractional => "frac",
+            Self::Micro => "micro",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|style| style.as_str().eq_ignore_ascii_case(value.trim()))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Iso => "ISO",
