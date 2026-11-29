@@ -111,8 +111,8 @@ try {
     if ((Get-VrtSha256 $binary) -ne $vrtHash -or (Get-VrtSha256 $singBox) -ne $coreHash) {
         throw 'The installed client or sing-box differs from the setup payload. Close the program holding the file and retry.'
     }
-    if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne '0.1.0-alpha.3') {
-        throw 'The installed client is not the alpha.3 executable expected by this installer.'
+    if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne '0.1.0-alpha.4') {
+        throw 'The installed client is not the alpha.4 executable expected by this installer.'
     }
     $service = Get-VrtService
     $snapshot = [IO.Path]::ChangeExtension($log, '.recovery')

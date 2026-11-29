@@ -1,6 +1,6 @@
 # Rust dependencies
 
-Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.3. All crates listed here are transitive or direct dependencies of the workspace. Workspace crates (`vrt-*`) are licensed GPL-3.0-or-later and are not repeated.
+Generated from `Cargo.lock` for VRT Connect 0.1.0-alpha.4. All crates listed here are transitive or direct dependencies of the workspace. Workspace crates (`vrt-*`) are licensed GPL-3.0-or-later and are not repeated.
 
 | Crate | Version | License (SPDX as declared) |
 | --- | --- | --- |

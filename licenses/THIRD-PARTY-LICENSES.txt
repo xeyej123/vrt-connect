@@ -1,5 +1,5 @@
 VRT Connect third-party license texts
-Generated from the Cargo registry sources used for the 0.1.0-alpha.3 build.
+Generated from the Cargo registry sources used for the 0.1.0-alpha.4 build.
 Unique license documents: 176; crates covered: 475 of 263.
 NOTE: no root license file in local registry source: r-efi-5.3.0
 NOTE: no root license file in local registry source: r-efi-6.0.0

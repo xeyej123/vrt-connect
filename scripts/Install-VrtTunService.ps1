@@ -38,7 +38,32 @@ function Protect-ServiceDirectory {
     $acl = [System.Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
     $acl.SetOwner($admins)
-    Set-Acl -LiteralPath $directory -AclObject $acl
+    try {
+        # The Inno child can start with a restricted module path; import the
+        # security module explicitly before using Set-Acl.
+        Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+        Set-Acl -LiteralPath $directory -AclObject $acl
+    } catch {
+        # Native fallback for Windows PowerShell hosts where the module is
+        # unavailable. SIDs keep this independent of the display language.
+        $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+        $applyArgs = @(
+            $directory,
+            '/inheritance:r',
+            '/grant:r',
+            '*S-1-5-18:(OI)(CI)F',
+            '*S-1-5-32-544:(OI)(CI)F'
+        )
+        $apply = & $icacls @applyArgs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ('Could not apply the service directory ACL: ' + ($apply -join ' '))
+        }
+        $ownerArgs = @($directory, '/setowner', '*S-1-5-32-544')
+        $owner = & $icacls @ownerArgs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ('Could not set the service directory owner: ' + ($owner -join ' '))
+        }
+    }
 }
 function Start-VerifiedService {
     Start-Service -Name $name

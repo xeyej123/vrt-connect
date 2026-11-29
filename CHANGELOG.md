@@ -4,6 +4,18 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.4] - 2026-11-29
+
+### Fixed
+
+- The Inno child now imports `Microsoft.PowerShell.Security` explicitly before applying the service-directory ACL, with an `icacls`/SID fallback for restricted Windows PowerShell hosts. This fixes the alpha.3 setup failure at `Set-Acl` before any service binary or application file was changed.
+- The failed alpha.3 attempt left the installed alpha.2 client and the old service binary in place; the pre-alpha3 snapshot is available under `Program Files\VRT Connect Upgrade Backup-before-alpha3`.
+
+### Changed
+
+- Version bumped to `0.1.0-alpha.4`; the installer and portable ZIP are rebuilt from the corrected payload. Alpha.3 is superseded.
+- Verified on the live workstation after stopping the tunnel: alpha.4 setup exited 0, installed client and service report `0.1.0-alpha.4`, service is Running, no VRT adapter is active, and the shortcut launches and closes cleanly.
+
 ## [0.1.0-alpha.3] - 2026-11-29
 
 ### Added
