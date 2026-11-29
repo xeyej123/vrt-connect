@@ -1,5 +1,6 @@
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Alignment, Constraint as C, Layout, Rect},
     style::{Color, Modifier, Style},
     symbols::Marker,
@@ -9,6 +10,7 @@ use ratatui::{
         Table, TableState, Wrap,
     },
 };
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use vrt_config::{RouteAction, SplitMode};
 use vrt_themes::Rgb;
@@ -887,6 +889,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         width,
         height,
     );
+    clear_dialog_edges(frame.buffer_mut(), dialog_area, c.base);
     frame.render_widget(Clear, dialog_area);
     let box_widget = Block::bordered()
         .style(c.surface)
@@ -1138,7 +1141,7 @@ fn input_field(
     }
     let value = if masked {
         "•".repeat(
-            text.chars()
+            text.graphemes(true)
                 .count()
                 .min(area.width.saturating_sub(2) as usize),
         )
@@ -1146,25 +1149,55 @@ fn input_field(
         visible(text)
     };
     let max = area.width.saturating_sub(2) as usize;
-    let mut index = 0;
-    if value.width() > max {
-        for (offset, _) in value.char_indices() {
-            if value[offset..].width() <= max {
-                index = offset;
-                break;
-            }
-        }
-    }
-    let tail = &value[index..];
+    let (tail, width) = grapheme_tail(&value, max);
     frame.render_widget(
         Paragraph::new(format!(" {tail}")).style(if active { c.select() } else { c.base }),
         area,
     );
     if active {
-        frame.set_cursor_position((
-            area.x + (1 + tail.width() as u16).min(area.width - 1),
-            area.y,
-        ));
+        frame.set_cursor_position((area.x + (1 + width as u16).min(area.width - 1), area.y));
+    }
+}
+
+fn grapheme_tail(value: &str, max: usize) -> (&str, usize) {
+    let mut start = value.len();
+    let mut width = 0;
+    for (index, grapheme) in value.grapheme_indices(true).rev() {
+        let next_width = width + grapheme.width();
+        if next_width > max {
+            break;
+        }
+        width = next_width;
+        start = index;
+    }
+    (&value[start..], width)
+}
+
+// A modal can cut across a profile's wide glyph. Clear the whole glyph at
+// either edge before painting the border, so the diff never skips the border
+// as if it were still a continuation cell.
+fn clear_dialog_edges(buffer: &mut Buffer, dialog: Rect, base: Style) {
+    for y in dialog.top()..dialog.bottom() {
+        for edge in [dialog.left(), dialog.right()] {
+            let mut x = edge;
+            while x > buffer.area.left() {
+                x -= 1;
+                let symbol = buffer[(x, y)].symbol();
+                if symbol == " " {
+                    continue;
+                }
+                let end = x
+                    .saturating_add(symbol.width() as u16)
+                    .min(buffer.area.right());
+                if end > edge {
+                    for col in x..end {
+                        buffer[(col, y)].reset();
+                        buffer[(col, y)].set_style(base);
+                    }
+                }
+                break;
+            }
+        }
     }
 }
 
@@ -1187,12 +1220,52 @@ fn bytes(value: u64) -> String {
     }
 }
 fn visible(text: &str) -> String {
-    text.chars()
-        .filter(|&ch| {
-            !ch.is_control()
-                && !matches!(ch,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    let mut remaining = 4096usize;
+    text.graphemes(true).map_while(|grapheme| {
+        remaining = remaining.checked_sub(grapheme.chars().count())?;
+        Some(grapheme)
+    }).filter(|grapheme| {
+        grapheme.width() > 0 && !grapheme.contains(|ch: char| {
+            ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
-        .take(4096)
-        .collect()
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_modal_border_cannot_share_a_wide_glyphs_continuation_cell() {
+        let area = Rect::new(0, 0, 12, 3);
+        let dialog = Rect::new(4, 1, 4, 1);
+        let before = Buffer::empty(area);
+        let mut after = before.clone();
+        after.set_string(3, 1, "界", Style::default());
+        after[(4, 1)].set_symbol("│");
+        assert!(
+            !before
+                .diff(&after)
+                .iter()
+                .any(|(x, y, _)| (*x, *y) == (4, 1))
+        );
+
+        clear_dialog_edges(&mut after, dialog, Style::default());
+        after[(4, 1)].set_symbol("│");
+        assert_eq!(after[(3, 1)].symbol(), " ");
+        assert!(
+            before
+                .diff(&after)
+                .iter()
+                .any(|(x, y, cell)| (*x, *y, cell.symbol()) == (4, 1, "│"))
+        );
+    }
+
+    #[test]
+    fn field_clipping_preserves_whole_graphemes() {
+        assert_eq!(grapheme_tail("🇷🇺e\u{301}", 1), ("e\u{301}", 1));
+        assert_eq!(grapheme_tail("x👩🏽‍💻", 1), ("", 0));
+        assert_eq!(grapheme_tail("x👩🏽‍💻", 2), ("👩🏽‍💻", 2));
+        assert_eq!(visible("\u{301}a\x1b\u{202e} 🇯🇵 ✈️"), "a 🇯🇵 ✈️");
+    }
 }

@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Keep the Ratatui buffers and the Windows terminal viewport in sync through resize bursts, including when the window returns to the previous dimensions. Reset stale mouse coordinates and repaint the viewport only when its contents have been invalidated.
+- Preserve complete graphemes in clipped text fields and prevent wide characters behind a dialog from overwriting its border. The interface still uses Unicode borders and Braille charts.
 - The desktop shortcut is created on the common desktop, so an over-the-shoulder UAC elevation no longer places it on the elevating administrator's desktop.
 - Service upgrades now replace `sing-box.exe` together with `vrt.exe`, with SHA-256 validation, backup and rollback.
 - New service registrations grant the interactive console user's SID instead of the elevating administrator's SID.
@@ -24,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Skip idle redraws when the interface state and viewport have not changed.
 - Version bumped to `0.1.0-alpha.2`; the installer and portable ZIP are rebuilt from the same verified payload.
 
 ### Security

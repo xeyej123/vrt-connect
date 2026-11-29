@@ -1,4 +1,5 @@
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 enum SubscriptionAction {
     Add(String),
@@ -716,20 +717,24 @@ fn http_url(value: &str) -> bool {
     })
 }
 fn append(value: &mut String, input: &str) {
-    let available = 4096usize.saturating_sub(value.len());
-    let mut added = 0;
-    for ch in input.chars().filter(|c| !c.is_control()) {
-        added += ch.len_utf8();
-        if added > available {
+    let mut available = 4096usize.saturating_sub(value.len());
+    for grapheme in input
+        .graphemes(true)
+        .filter(|grapheme| !grapheme.contains(char::is_control))
+    {
+        let Some(remaining) = available.checked_sub(grapheme.len()) else {
             break;
-        }
-        value.push(ch);
+        };
+        value.push_str(grapheme);
+        available = remaining;
     }
 }
 fn edit_text(value: &mut String, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Backspace => {
-            value.pop();
+            if let Some((index, _)) = value.grapheme_indices(true).next_back() {
+                value.truncate(index);
+            }
             true
         }
         KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {

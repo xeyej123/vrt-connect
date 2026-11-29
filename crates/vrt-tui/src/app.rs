@@ -641,8 +641,10 @@ impl App {
             (id, elapsed.map(|duration| duration.as_millis() as u64))
         }));
     }
-    pub async fn tick(&mut self) {
+    pub async fn tick(&mut self) -> bool {
+        let mut changed = false;
         if let Some(task) = finished(&mut self.start) {
+            changed = true;
             match task.await.unwrap_or(Err(Text::StartFailed)) {
                 Ok(session) => {
                     self.session = Some(session);
@@ -653,6 +655,7 @@ impl App {
             }
         }
         if let Some(task) = finished(&mut self.stop) {
+            changed = true;
             let ok = task.await.unwrap_or(false);
             let reconnect = std::mem::take(&mut self.reconnect_after_stop);
             self.event(
@@ -680,15 +683,18 @@ impl App {
             .as_mut()
             .is_some_and(|session| !session.core.is_running())
         {
+            changed = true;
             self.session = None;
             self.clear_observation();
             self.event(Level::Warn, Text::Exited);
         }
         if let Some(task) = finished(&mut self.observe) {
             if let Some((sample, connections)) = task.await.ok().flatten() {
+                changed |= matches!(self.page, Page::Dashboard | Page::Connections);
                 let now = Instant::now();
                 if self.metrics_unavailable {
                     self.event(Level::Info, Text::MetricsRestored);
+                    changed = true;
                 }
                 self.metrics_unavailable = false;
                 self.speeds = self.sample.as_ref().map_or((None, None), |(at, previous)| {
@@ -705,6 +711,7 @@ impl App {
                     self.history.clear();
                 }
             } else if !self.metrics_unavailable {
+                changed = true;
                 self.clear_observation();
                 self.metrics_unavailable = true;
                 self.event(Level::Warn, Text::MetricsUnavailable);
@@ -719,6 +726,7 @@ impl App {
             self.observe = Some(tokio::spawn(async move { metrics.observe().await.ok() }));
         }
         if let Some(task) = finished(&mut self.subscription) {
+            changed = true;
             match task.await {
                 Ok((store, result)) => {
                     if let Some(store) = store {
@@ -734,6 +742,7 @@ impl App {
             }
         }
         if let Some(task) = finished(&mut self.latency) {
+            changed = true;
             match task.await {
                 Ok((id, Some(ms))) => {
                     self.latencies.insert(id, ms);
@@ -752,6 +761,7 @@ impl App {
                 &self.dialog,
                 Some(Dialog::Picker(Picker::Loading { path: Some(_) }))
             ) {
+                changed = true;
                 match result {
                     Ok((path, Ok(entries))) => {
                         self.dialog = Some(Dialog::Picker(Picker::Files {
@@ -773,6 +783,7 @@ impl App {
                 &self.dialog,
                 Some(Dialog::Picker(Picker::Loading { path: None }))
             ) {
+                changed = true;
                 match result {
                     Ok(Ok(entries)) => {
                         self.dialog = Some(Dialog::Picker(Picker::Processes {
@@ -787,7 +798,10 @@ impl App {
                 }
             }
         }
-        self.normalize_selection();
+        if changed {
+            self.normalize_selection();
+        }
+        changed
     }
     pub async fn shutdown(&mut self) -> io::Result<()> {
         if let Some(task) = self.subscription.take() {

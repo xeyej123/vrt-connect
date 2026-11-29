@@ -1,9 +1,14 @@
 mod app;
 mod i18n;
+#[cfg(any(test, feature = "terminal-preview"))]
+pub mod preview;
+mod terminal;
 mod view;
 
 use std::{
+    future::poll_fn,
     io,
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -14,14 +19,16 @@ use crossterm::{
         MouseEventKind,
     },
     execute,
+    terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
 };
 use futures_util::StreamExt;
-use ratatui::DefaultTerminal;
+use ratatui::backend::CrosstermBackend;
 use vrt_config::{AppSettings, Storage};
 use vrt_core::CoreManager;
 use vrt_subscriptions::SubscriptionStore;
 
 use app::{App, Dialog, Picker};
+use terminal::Screen;
 use view::{Hits, Target};
 
 pub async fn run(
@@ -31,48 +38,128 @@ pub async fn run(
     storage: Storage,
 ) -> io::Result<()> {
     let mut app = App::new(manager, settings, store, storage);
+    let result = run_screen(&mut app, handle_event, async |app| app.tick().await).await;
+    let stopped = app.shutdown().await;
+    result.and(stopped)
+}
+
+async fn run_screen(
+    app: &mut App,
+    input: impl FnMut(&mut App, &Hits, Event, &mut Click) -> bool,
+    tick: impl AsyncFnMut(&mut App) -> bool,
+) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     let configured = execute!(
         terminal.backend_mut(),
         EnableMouseCapture,
         EnableBracketedPaste
     );
+    let mut screen = Screen::new(terminal).with_synchronization(|backend, begin| {
+        if begin {
+            execute!(backend, BeginSynchronizedUpdate)
+        } else {
+            execute!(backend, EndSynchronizedUpdate)
+        }
+    });
     let result = match configured {
-        Ok(()) => interact(&mut terminal, &mut app).await,
+        Ok(()) => interact(&mut screen, app, input, tick).await,
         Err(error) => Err(error),
     };
+    let mut terminal = screen.into_terminal();
     let mouse = execute!(
         terminal.backend_mut(),
         DisableBracketedPaste,
         DisableMouseCapture
     );
     let restored = ratatui::try_restore();
-    let stopped = app.shutdown().await;
-    result.and(mouse).and(restored).and(stopped)
+    result.and(mouse).and(restored)
 }
 
-async fn interact(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
+type Click = Option<(u16, u16, Instant)>;
+
+async fn interact(
+    screen: &mut Screen<CrosstermBackend<io::Stdout>>,
+    app: &mut App,
+    mut input: impl FnMut(&mut App, &Hits, Event, &mut Click) -> bool,
+    mut update: impl AsyncFnMut(&mut App) -> bool,
+) -> io::Result<()> {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(150));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_click = None;
+    let mut hits = Hits::default();
+    let mut dirty = true;
+    let mut uptime = None;
     while !app.quit {
-        let mut hits = Hits::default();
-        terminal.draw(|frame| hits = view::draw(frame, app))?;
+        if let Some((next_hits, rebuilt)) = screen.paint(dirty, |frame| view::draw(frame, app))? {
+            hits = next_hits;
+            if rebuilt {
+                last_click = None;
+            }
+        }
+        dirty = false;
         tokio::select! {
-            _ = tick.tick() => app.tick().await,
-            event = events.next() => match event {
-                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press
-                    || key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Backspace) => app.key(key),
-                Some(Ok(Event::Paste(text))) => app.paste(&text),
-                Some(Ok(Event::Mouse(event))) => mouse(app, &hits, event, &mut last_click),
-                Some(Ok(_)) => {},
-                Some(Err(error)) => return Err(error),
-                None => break,
+            _ = tick.tick() => {
+                dirty = update(app).await;
+                let visible_uptime = (app.page == app::Page::Dashboard)
+                    .then(|| app.session.as_ref().map(|session| session.started.elapsed().as_secs())).flatten();
+                dirty |= visible_uptime != uptime;
+                uptime = visible_uptime;
+            }
+            event = events.next() => {
+                let Some(mut event) = event else { break };
+                // Apply a bounded batch, then draw the final geometry once.
+                for count in 1..=64 {
+                    match event? {
+                        Event::Resize(..) => {
+                            screen.invalidate();
+                            last_click = None;
+                        }
+                        Event::Mouse(_) if !screen.geometry_matches()? => {
+                            last_click = None;
+                        }
+                        event => dirty |= input(app, &hits, event, &mut last_click),
+                    }
+                    if dirty || app.quit || count == 64 { break; }
+                    // Keep the executor's real waker when the queue is empty.
+                    // A no-op waker can leave the next keystroke waiting for the maintenance tick.
+                    let pending = poll_fn(|cx| Poll::Ready(match events.poll_next_unpin(cx) {
+                        Poll::Ready(event) => event,
+                        Poll::Pending => None,
+                    })).await;
+                    if let Some(next) = pending {
+                        event = next;
+                    } else { break; }
+                }
             }
         }
     }
     Ok(())
+}
+
+fn handle_event(app: &mut App, hits: &Hits, event: Event, last_click: &mut Click) -> bool {
+    match event {
+        Event::Key(key)
+            if key.kind == KeyEventKind::Press
+                || key.kind == KeyEventKind::Repeat
+                    && matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Backspace) =>
+        {
+            app.key(key)
+        }
+        Event::Paste(text) => app.paste(&text),
+        Event::Mouse(event)
+            if matches!(
+                event.kind,
+                MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+                    | MouseEventKind::Down(MouseButton::Left)
+            ) =>
+        {
+            mouse(app, hits, event, last_click)
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn mouse(

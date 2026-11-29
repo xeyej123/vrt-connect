@@ -6,6 +6,13 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+terminal-preview = []
+
+[[example]]
+name = "terminal-preview"
+required-features = ["terminal-preview"]
+
 [dependencies]
 crossterm.workspace = true
 chrono.workspace = true
@@ -19,3 +26,4 @@ vrt-protocols.workspace = true
 vrt-themes.workspace = true
 vrt-subscriptions.workspace = true
 unicode-width.workspace = true
+unicode-segmentation = "1.13"

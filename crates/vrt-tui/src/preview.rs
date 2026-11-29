@@ -1,0 +1,300 @@
+//! The preview renders test fixtures through the real terminal loop. Its
+//! input handler has no path to the VPN, processes, or subscription actions.
+use super::*;
+use crate::{
+    app::{Confirm, Entry, FileEntry, InputKind, Level, Page},
+    i18n::Text,
+};
+use ratatui::widgets::TableState;
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use vrt_config::{Language, RouteAction, SplitRule};
+use vrt_core::metrics::{ConnectionSnapshot, TrafficSnapshot};
+
+pub async fn run(idle_redraw: bool) -> io::Result<()> {
+    let scratch = Scratch::create()?;
+    let mut app = fixture(&scratch.0).map_err(io::Error::other)?;
+    execute!(
+        io::stdout(),
+        crossterm::terminal::SetTitle("VRT Connect - Offline preview")
+    )?;
+    run_screen(&mut app, handle_preview, async move |_| idle_redraw).await
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn create() -> io::Result<Self> {
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let path = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("vrt-terminal-preview-{}-{id}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture(root: &std::path::Path) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
+    let storage = Storage::open_at(root.into())?;
+    let mut store = SubscriptionStore::open(&storage.subscriptions_dir())?;
+    store.import_text("Preview · Тестовые данные", "socks://127.0.0.1:9#Preview")?;
+    let settings = AppSettings {
+        split_rules: vec![SplitRule {
+            path: long_path(),
+            enabled: true,
+            action: RouteAction::Direct,
+            include_children: false,
+            label: Some("Minecraft".into()),
+        }],
+        ..Default::default()
+    };
+    let manager = CoreManager::new(None, None, storage.state_dir());
+    let mut app = App::new(manager, settings, store, storage);
+    let template = app.profiles[0].clone();
+    for (i, name) in [
+        "🇯🇵 東京 · Сервер 👩🏽‍💻",
+        "🇷🇺 Москва · VPN ✈️ e\u{301}",
+        "🎮 🇺🇸 Wide preview · VRT",
+        "⠿ Край строки · extremely long preview name",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut profile = template.clone();
+        profile.port += i as u16;
+        profile.name = name.repeat(6);
+        app.profiles.push(profile);
+    }
+    app.profiles.remove(0);
+    app.normalize_selection();
+    app.history
+        .extend((0..60).map(|i| ((i % 13) as f64 * 617.0, (i % 23) as f64 * 729.0)));
+    app.speeds = (Some(2_048.0), Some(8_192.0));
+    app.sample = Some((
+        Instant::now(),
+        TrafficSnapshot {
+            upload_total: Some(5_000),
+            download_total: Some(22_000),
+            active_connections: Some(1),
+            memory_bytes: Some(16 << 20),
+        },
+    ));
+    app.connections = Some(vec![ConnectionSnapshot {
+        application: Some(long_path()),
+        destination: Some("[2001:db8::1]:443".into()),
+        protocol: Some("tcp".into()),
+        route: Some("proxy".into()),
+        upload: Some(5000),
+        download: Some(22000),
+    }]);
+    app.entries.push_back(Entry {
+        time: chrono::Local::now(),
+        level: Level::Info,
+        message: Text::Selected,
+    });
+    Ok(app)
+}
+
+fn long_path() -> String {
+    format!("C:\\Preview\\{}\\javaw.exe", "Каталог_東京_🎮\\".repeat(12))
+}
+
+fn preview_dialog(ch: char) -> Option<Dialog> {
+    match ch {
+        '?' => Some(Dialog::Help),
+        'i' => Some(Dialog::Rule {
+            index: None,
+            path: long_path(),
+            action: RouteAction::Block,
+            enabled: true,
+            child: false,
+            field: 0,
+            error: None,
+        }),
+        '/' => Some(Dialog::Input {
+            kind: InputKind::Search(Page::Profiles),
+            text: "Сервер 🇯🇵 👩🏽‍💻 e\u{301} ✈️ ".repeat(9),
+            error: None,
+        }),
+        'a' => Some(Dialog::Input {
+            kind: InputKind::Subscription,
+            text: "https://preview.invalid/example".into(),
+            error: None,
+        }),
+        'x' => Some(Dialog::Confirm(Confirm::RemoveRule(0))),
+        'b' => Some(Dialog::Picker(Picker::Files {
+            path: PathBuf::from(r"C:\Preview"),
+            entries: vec![FileEntry {
+                path: PathBuf::from(long_path()),
+                name: long_path(),
+                directory: false,
+            }],
+            table: TableState::default().with_selected(Some(0)),
+        })),
+        'p' => Some(Dialog::Picker(Picker::Processes {
+            entries: vec![vrt_network_windows::process::ProcessInfo {
+                pid: 123,
+                parent_pid: 1,
+                name: "javaw.exe".into(),
+                path: Some(long_path()),
+            }],
+            table: TableState::default().with_selected(Some(0)),
+        })),
+        _ => None,
+    }
+}
+
+fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bool {
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+            KeyCode::Char('q') => app.quit = true,
+            KeyCode::Esc => app.dialog = None,
+            KeyCode::F(1) => app.dialog = Some(Dialog::Help),
+            KeyCode::Char(n @ '1'..='7') => {
+                app.dialog = None;
+                app.set_page(Page::ALL[n as usize - '1' as usize]);
+            }
+            KeyCode::Char('l') => {
+                app.settings.language = if app.settings.language == Language::En {
+                    Language::Ru
+                } else {
+                    Language::En
+                }
+            }
+            KeyCode::Char('t') => {
+                let themes = vrt_themes::builtin_themes();
+                let current = themes
+                    .iter()
+                    .position(|theme| theme.name == app.theme.name)
+                    .unwrap_or(0);
+                app.theme = themes[(current + 1) % themes.len()].clone();
+            }
+            KeyCode::Up => app.move_row(-1),
+            KeyCode::Down => app.move_row(1),
+            KeyCode::Char(ch) => match preview_dialog(ch) {
+                Some(dialog) => app.dialog = Some(dialog),
+                None => return false,
+            },
+            _ => return false,
+        },
+        Event::Mouse(event) if event.kind == MouseEventKind::Down(MouseButton::Left) => {
+            match hits.at(event.column, event.row) {
+                Some(Target::Page(page)) => app.set_page(page),
+                Some(Target::Row(row)) => app.tables[app.page.index()].select(Some(row)),
+                Some(Target::Cancel) => app.dialog = None,
+                _ => return false,
+            }
+        }
+        Event::Mouse(event) if event.kind == MouseEventKind::ScrollUp => app.move_row(-3),
+        Event::Mouse(event) if event.kind == MouseEventKind::ScrollDown => app.move_row(3),
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn repeated_resize_renders_each_screen_theme_language_and_dialog() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        let mut screen = Screen::new(Terminal::new(TestBackend::new(80, 24)).unwrap());
+        let sizes = [
+            (40, 15),
+            (60, 20),
+            (80, 24),
+            (120, 30),
+            (160, 40),
+            (240, 60),
+            (20, 5),
+            (40, 15),
+            (240, 60),
+            (40, 15),
+            (240, 60),
+        ];
+        for theme in vrt_themes::builtin_themes() {
+            app.theme = theme;
+            for lang in [Language::En, Language::Ru] {
+                app.settings.language = lang;
+                for page in Page::ALL {
+                    app.set_page(page);
+                    for (w, h) in sizes {
+                        screen.terminal_mut().backend_mut().resize(w, h);
+                        screen.invalidate();
+                        let dialogs = [
+                            None,
+                            Some('/'),
+                            Some('i'),
+                            Some('b'),
+                            Some('p'),
+                            Some('a'),
+                            Some('x'),
+                            Some('?'),
+                        ];
+                        // Themes change styles only. Exercise every overlay in both languages
+                        // with the default palette, and every page with all palettes.
+                        let dialogs = if app.theme.name == "default" {
+                            &dialogs[..]
+                        } else {
+                            &dialogs[..1]
+                        };
+                        for &modal in dialogs {
+                            app.dialog = modal.and_then(preview_dialog);
+                            let mut logical = None;
+                            let (hits, _) = screen
+                                .paint(true, |frame| {
+                                    let hits = view::draw(frame, &mut app);
+                                    logical = Some(frame.buffer_mut().clone());
+                                    hits
+                                })
+                                .unwrap()
+                                .unwrap();
+                            let logical = logical.unwrap();
+                            let host = screen.terminal_mut().backend().buffer();
+                            assert_eq!(logical.area, host.area);
+                            for y in 0..h {
+                                let mut x = 0;
+                                while x < w {
+                                    let cell = &logical[(x, y)];
+                                    assert_eq!(
+                                        cell.symbol(),
+                                        host[(x, y)].symbol(),
+                                        "{w}x{h} ({x},{y})"
+                                    );
+                                    let width = cell.symbol().width().max(1) as u16;
+                                    assert!(x + width <= w);
+                                    for tail in x + 1..x + width {
+                                        assert_eq!(logical[(tail, y)].symbol(), " ");
+                                    }
+                                    x += width;
+                                }
+                            }
+                            if w < 38 || h < 12 {
+                                assert!(hits.at(0, 0).is_none());
+                            } else if modal.is_none() {
+                                assert!(matches!(
+                                    hits.at(0, if h >= 25 && w >= 66 { 4 } else { 2 }),
+                                    Some(Target::Page(Page::Dashboard))
+                                ));
+                            }
+                        }
+                    }
+                    app.dialog = None;
+                }
+            }
+        }
+    }
+}
