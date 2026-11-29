@@ -20,6 +20,19 @@ function Write-Log([string] $Message) {
     Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
 
+function Get-InteractiveOwnerSid {
+    try {
+        $name = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName
+        if ($name) {
+            $account = New-Object System.Security.Principal.NTAccount -ArgumentList $name
+            return $account.Translate([System.Security.Principal.SecurityIdentifier]).Value
+        }
+    } catch {
+        Write-Log ('Could not resolve the interactive user: {0}' -f $_.Exception.Message)
+    }
+    return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
 try {
     $AppDir = (Get-Item -LiteralPath $AppDir).FullName
     $binary = Join-Path $AppDir 'vrt.exe'
@@ -41,7 +54,7 @@ try {
             throw 'The existing VRTConnectTunnel service does not match the VRT image format.'
         }
     } else {
-        $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $ownerSid = Get-InteractiveOwnerSid
     }
 
     $active = @(Get-CimInstance Win32_NetworkAdapter -ErrorAction SilentlyContinue |
