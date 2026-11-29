@@ -12,6 +12,7 @@ use std::{
 };
 use vrt_config::{Language, RouteAction, SplitRule};
 use vrt_core::metrics::{ConnectionSnapshot, TrafficSnapshot};
+use vrt_subscriptions::Subscription;
 
 pub async fn run(idle_redraw: bool) -> io::Result<()> {
     let scratch = Scratch::create()?;
@@ -43,10 +44,43 @@ impl Drop for Scratch {
     }
 }
 
+fn seed_provider(
+    directory: &std::path::Path,
+    title: &str,
+    body: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut store = SubscriptionStore::open(directory)?;
+    let id = store.import_text(title, body)?;
+    drop(store);
+    let path = directory.join(format!("{id}.json"));
+    let mut subscription: Subscription = serde_json::from_slice(&std::fs::read(&path)?)?;
+    subscription.url = Some(format!("https://provider.invalid/{id}"));
+    subscription.title = title.to_owned();
+    subscription.custom_title = None;
+    std::fs::write(&path, serde_json::to_vec_pretty(&subscription)?)?;
+    Ok(())
+}
+
 fn fixture(root: &std::path::Path) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
     let storage = Storage::open_at(root.into())?;
-    let mut store = SubscriptionStore::open(&storage.subscriptions_dir())?;
-    store.import_text("Preview · Тестовые данные", "socks://127.0.0.1:9#Preview")?;
+    let directory = storage.subscriptions_dir();
+    seed_provider(
+        &directory,
+        "Velvet VPN",
+        "socks://127.0.0.1:1101#🇯🇵 Tokyo\nsocks://127.0.0.1:1102#🇷🇺 Moscow\nsocks://127.0.0.1:1103#🇳🇱 Amsterdam",
+    )?;
+    seed_provider(
+        &directory,
+        "Quattro VPN",
+        "socks://127.0.0.1:1201#🇩🇪 Frankfurt\nsocks://127.0.0.1:1202#🇺🇸 New York",
+    )?;
+    seed_provider(
+        &directory,
+        "Aurora Labs",
+        "socks://127.0.0.1:1301#🇫🇮 Helsinki",
+    )?;
+    let mut store = SubscriptionStore::open(&directory)?;
+    store.import_text("Manual entries", "socks://127.0.0.1:9#Manual node")?;
     let settings = AppSettings {
         split_rules: vec![SplitRule {
             path: long_path(),
@@ -180,6 +214,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
             }
             KeyCode::Up => app.move_row(-1),
             KeyCode::Down => app.move_row(1),
+            KeyCode::Char(' ') => app.toggle_selected_group(),
             KeyCode::Char(ch) => match preview_dialog(ch) {
                 Some(dialog) => app.dialog = Some(dialog),
                 None => return false,
@@ -190,6 +225,10 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
             match hits.at(event.column, event.row) {
                 Some(Target::Page(page)) => app.set_page(page),
                 Some(Target::Row(row)) => app.tables[app.page.index()].select(Some(row)),
+                Some(Target::Group(row)) => {
+                    app.tables[app.page.index()].select(Some(row));
+                    app.toggle_selected_group();
+                }
                 Some(Target::Cancel) => app.dialog = None,
                 _ => return false,
             }
@@ -204,8 +243,146 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::ProfileRow;
     use ratatui::{Terminal, backend::TestBackend};
     use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn provider_groups_collapse_persist_and_keep_the_active_marker() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        app.set_page(Page::Profiles);
+        let groups = app.profile_groups();
+        assert!(groups.len() >= 4);
+        assert!(groups.iter().any(|group| group.title == "Velvet VPN"));
+        assert!(groups.iter().any(|group| group.title == "Quattro VPN"));
+        assert!(
+            groups
+                .iter()
+                .any(|group| group.title == app.t(Text::ManualProfiles))
+        );
+
+        app.tables[Page::Profiles.index()].select(Some(0));
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(app.profile_groups()[0].active);
+
+        app.tables[Page::Profiles.index()].select(Some(0));
+        app.toggle_selected_group();
+        let collapsed = app.profile_groups()[0].id.clone();
+        assert!(app.settings.collapsed_groups.contains(&collapsed));
+        assert!(app.profile_groups()[0].active);
+        assert!(!app.profile_rows().iter().any(|row| matches!(
+            row,
+            ProfileRow::Server(index) if app.profile_groups()[0].servers.contains(index)
+        )));
+
+        let persisted = Storage::open_at(scratch.0.clone())
+            .unwrap()
+            .load_settings()
+            .unwrap();
+        assert!(persisted.collapsed_groups.contains(&collapsed));
+
+        app.tables[Page::Profiles.index()].select(Some(0));
+        app.toggle_selected_group();
+        assert!(!app.settings.collapsed_groups.contains(&collapsed));
+    }
+
+    #[tokio::test]
+    async fn provider_rename_via_keyboard_updates_the_group() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        app.set_page(Page::Profiles);
+        app.tables[Page::Profiles.index()].select(Some(0));
+        assert!(app.selected_group_rename().is_some());
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('n'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Input {
+                kind: InputKind::Rename(_),
+                ..
+            })
+        ));
+        if let Some(Dialog::Input { text, .. }) = &mut app.dialog {
+            text.clear();
+        }
+        app.paste("Renamed via UI");
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        for _ in 0..100 {
+            app.tick().await;
+            if app
+                .profile_groups()
+                .iter()
+                .any(|group| group.title == "Renamed via UI")
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("provider rename did not reach the group");
+    }
+
+    #[test]
+    fn regrouping_after_a_store_reload_keeps_collapsed_state() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        app.set_page(Page::Profiles);
+        app.tables[Page::Profiles.index()].select(Some(0));
+        let group_id = app.profile_groups()[0].id.clone();
+        app.toggle_selected_group();
+        app.store = SubscriptionStore::open(
+            &Storage::open_at(scratch.0.clone())
+                .unwrap()
+                .subscriptions_dir(),
+        )
+        .unwrap();
+        app.profiles = app.store.all_servers();
+        app.normalize_selection();
+        let groups = app.profile_groups();
+        let group = groups.iter().find(|group| group.id == group_id).unwrap();
+        assert!(group.collapsed);
+        app.profile_search = "does-not-exist".into();
+        assert!(app.profile_groups().is_empty());
+        assert!(app.profile_rows().is_empty());
+    }
+
+    #[test]
+    fn provider_rename_keeps_the_stable_subscription_and_group() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        let subscription = app
+            .store
+            .list()
+            .iter()
+            .find(|subscription| subscription.url.is_some())
+            .unwrap()
+            .id
+            .clone();
+        app.store.rename(&subscription, "Renamed provider").unwrap();
+        assert!(
+            app.profile_groups()
+                .iter()
+                .any(|group| group.title == "Renamed provider")
+        );
+        let store = SubscriptionStore::open(
+            &Storage::open_at(scratch.0.clone())
+                .unwrap()
+                .subscriptions_dir(),
+        )
+        .unwrap();
+        assert_eq!(
+            store.get(&subscription).unwrap().display_title(),
+            "Renamed provider"
+        );
+    }
 
     #[test]
     fn repeated_resize_renders_each_screen_theme_language_and_dialog() {
@@ -302,6 +479,17 @@ mod tests {
                                         rendered.contains("BEYOND THE INTERFACE"),
                                         "{w}x{h}: slogan missing"
                                     );
+                                    if app.page == Page::Profiles && w >= 160 && modal.is_none() {
+                                        assert!(
+                                            rendered.contains("Velvet VPN")
+                                                && rendered.contains("Quattro VPN"),
+                                            "{w}x{h}: provider groups missing"
+                                        );
+                                        assert!(
+                                            rendered.contains('▀') || rendered.contains('▄'),
+                                            "{w}x{h}: pixel flag missing"
+                                        );
+                                    }
                                 } else {
                                     assert!(
                                         rendered.contains("VRT Connect"),

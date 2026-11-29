@@ -23,7 +23,10 @@ use vrt_subscriptions::{
 };
 use vrt_themes::{Palette, Theme};
 
-use crate::i18n::{self, Text};
+use crate::{
+    flags,
+    i18n::{self, Text},
+};
 
 #[path = "input.rs"]
 mod input;
@@ -103,6 +106,7 @@ pub struct Entry {
 
 #[derive(Clone, Copy)]
 pub enum Sort {
+    Country,
     Name,
     Protocol,
     Latency,
@@ -110,11 +114,30 @@ pub enum Sort {
 impl Sort {
     pub fn title(self) -> Text {
         match self {
+            Self::Country => Text::Country,
             Self::Name => Text::Name,
             Self::Protocol => Text::Protocol,
             Self::Latency => Text::Latency,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProfileGroup {
+    pub id: String,
+    pub title: String,
+    pub kind: u8,
+    /// Indices into `App::profiles`, already filtered and sorted.
+    pub servers: Vec<usize>,
+    pub collapsed: bool,
+    pub active: bool,
+    pub rename_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileRow {
+    Group(usize),
+    Server(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -185,6 +208,7 @@ pub fn action_name(action: RouteAction) -> &'static str {
 pub enum InputKind {
     Search(Page),
     Subscription,
+    Rename(String),
     Setting(Setting),
 }
 pub enum Confirm {
@@ -362,39 +386,188 @@ impl App {
             .and_then(|id| self.profiles.iter().find(|p| p.dedup_key() == *id))
             .or_else(|| self.profiles.first())
     }
-    pub fn profile_rows(&self) -> Vec<usize> {
+    pub fn profile_groups(&self) -> Vec<ProfileGroup> {
         let search = self.profile_search.to_lowercase();
-        let mut rows: Vec<_> = self
-            .profiles
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                self.profile_filter
-                    .is_none_or(|filter| filter == p.protocol)
-                    && (search.is_empty()
-                        || p.name.to_lowercase().contains(&search)
-                        || p.address.to_lowercase().contains(&search)
-                        || p.protocol.as_str().to_lowercase().contains(&search))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        rows.sort_by_cached_key(|&i| {
-            let p = &self.profiles[i];
-            let name = p.name.to_lowercase();
-            match self.sort {
-                Sort::Name => (0, String::new(), name),
-                Sort::Protocol => (0, p.protocol.as_str().into(), name),
-                Sort::Latency => (
-                    self.latencies
-                        .get(&p.dedup_key())
-                        .copied()
-                        .unwrap_or(u64::MAX),
-                    String::new(),
-                    name,
-                ),
+        let active = self.selected_profile().map(ServerProfile::dedup_key);
+        let mut buckets: Vec<ProfileGroup> = Vec::new();
+        let mut positions = HashMap::new();
+        for (index, profile) in self.profiles.iter().enumerate() {
+            if !self
+                .profile_filter
+                .is_none_or(|filter| filter == profile.protocol)
+                || (!search.is_empty()
+                    && !profile.name.to_lowercase().contains(&search)
+                    && !profile.address.to_lowercase().contains(&search)
+                    && !profile.protocol.as_str().to_lowercase().contains(&search))
+            {
+                continue;
             }
+            let membership = profile.subscription_id.as_deref().and_then(|id| {
+                self.store.get(id).map(|subscription| {
+                    if subscription.url.is_none() {
+                        (
+                            "group:manual".to_owned(),
+                            self.t(Text::ManualProfiles).to_owned(),
+                            None,
+                            2u8,
+                        )
+                    } else {
+                        let title = subscription.display_title().trim();
+                        (
+                            format!("group:subscription:{id}"),
+                            if title.is_empty() {
+                                self.t(Text::Subscriptions).to_owned()
+                            } else {
+                                title.to_owned()
+                            },
+                            Some(id.to_owned()),
+                            0u8,
+                        )
+                    }
+                })
+            });
+            let (id, title, rename_id, group_kind) = membership.unwrap_or_else(|| {
+                (
+                    "group:other".to_owned(),
+                    self.t(Text::OtherProfiles).to_owned(),
+                    None,
+                    1u8,
+                )
+            });
+            let bucket = positions.get(&id).copied().unwrap_or_else(|| {
+                let index = buckets.len();
+                positions.insert(id.clone(), index);
+                buckets.push(ProfileGroup {
+                    id,
+                    title,
+                    kind: group_kind,
+                    servers: Vec::new(),
+                    collapsed: false,
+                    active: false,
+                    rename_id,
+                });
+                index
+            });
+            buckets[bucket].servers.push(index);
+        }
+        for group in &mut buckets {
+            group.servers.sort_by_cached_key(|&index| {
+                let profile = &self.profiles[index];
+                let name = flags::strip_emoji_flag(&profile.name).to_lowercase();
+                match self.sort {
+                    Sort::Country => (
+                        0,
+                        flags::country_code(profile.country_hint.as_deref(), &profile.name)
+                            .unwrap_or("ZZ")
+                            .to_owned(),
+                        name,
+                    ),
+                    Sort::Name => (0, String::new(), name),
+                    Sort::Protocol => (0, profile.protocol.as_str().to_owned(), name),
+                    Sort::Latency => (
+                        self.latencies
+                            .get(&profile.dedup_key())
+                            .copied()
+                            .unwrap_or(u64::MAX),
+                        String::new(),
+                        name,
+                    ),
+                }
+            });
+            group.active = group
+                .servers
+                .iter()
+                .any(|&index| active.as_ref() == Some(&self.profiles[index].dedup_key()));
+            group.collapsed = self
+                .settings
+                .collapsed_groups
+                .iter()
+                .any(|id| id == &group.id);
+        }
+        buckets.sort_by(|a, b| {
+            (a.kind, a.title.to_lowercase(), a.id.clone()).cmp(&(
+                b.kind,
+                b.title.to_lowercase(),
+                b.id.clone(),
+            ))
         });
+        buckets
+    }
+
+    pub fn profile_rows(&self) -> Vec<ProfileRow> {
+        let groups = self.profile_groups();
+        let mut rows = Vec::new();
+        for (group_index, group) in groups.iter().enumerate() {
+            rows.push(ProfileRow::Group(group_index));
+            if !group.collapsed {
+                rows.extend(group.servers.iter().map(|&index| ProfileRow::Server(index)));
+            }
+        }
         rows
+    }
+
+    pub fn selected_group(&self) -> Option<usize> {
+        let row = *self.profile_rows().get(self.selected_row()?)?;
+        let groups = self.profile_groups();
+        match row {
+            ProfileRow::Group(index) => Some(index),
+            ProfileRow::Server(profile) => groups
+                .iter()
+                .position(|group| group.servers.contains(&profile)),
+        }
+    }
+
+    pub fn toggle_selected_group(&mut self) {
+        let Some(index) = self.selected_group() else {
+            return;
+        };
+        let groups = self.profile_groups();
+        let Some(group) = groups.get(index) else {
+            return;
+        };
+        let id = group.id.clone();
+        let mut settings = self.settings.clone();
+        if let Some(position) = settings
+            .collapsed_groups
+            .iter()
+            .position(|value| value == &id)
+        {
+            settings.collapsed_groups.remove(position);
+        } else {
+            settings.collapsed_groups.push(id.clone());
+        }
+        if !self.save(settings, Text::SettingsSaved) {
+            return;
+        }
+        let groups = self.profile_groups();
+        if let Some(group_index) = groups.iter().position(|group| group.id == id)
+            && let Some(row) = self
+                .profile_rows()
+                .iter()
+                .position(|row| matches!(row, ProfileRow::Group(index) if *index == group_index))
+        {
+            self.tables[Page::Profiles.index()].select(Some(row));
+        }
+    }
+
+    pub fn selected_group_rename(&self) -> Option<(String, String)> {
+        let groups = self.profile_groups();
+        let group = groups.get(self.selected_group()?)?;
+        group
+            .rename_id
+            .as_ref()
+            .map(|id| (id.clone(), group.title.clone()))
+    }
+
+    pub fn row_profile(&self) -> Option<&ServerProfile> {
+        match self.profile_rows().get(self.selected_row()?)? {
+            ProfileRow::Server(index) => self.profiles.get(*index),
+            ProfileRow::Group(index) => {
+                let groups = self.profile_groups();
+                let first = *groups.get(*index)?.servers.first()?;
+                self.profiles.get(first)
+            }
+        }
     }
     pub fn log_rows(&self) -> Vec<usize> {
         let query = self.log_search.to_lowercase();
@@ -446,10 +619,6 @@ impl App {
     }
     fn selected_row(&self) -> Option<usize> {
         self.tables[self.page.index()].selected()
-    }
-    fn row_profile(&self) -> Option<&ServerProfile> {
-        let index = *self.profile_rows().get(self.selected_row()?)?;
-        self.profiles.get(index)
     }
     fn event(&mut self, level: Level, message: Text) {
         let table = &self.tables[Page::Logs.index()];
@@ -574,6 +743,11 @@ impl App {
             self.event(Level::Warn, Text::Busy);
             return;
         }
+        let was_group = matches!(
+            self.profile_rows()
+                .get(self.selected_row().unwrap_or(usize::MAX)),
+            Some(ProfileRow::Group(_))
+        );
         let Some(profile) = self.row_profile() else {
             return;
         };
@@ -584,10 +758,20 @@ impl App {
             .is_some_and(|session| session.profile.dedup_key() != key);
         let mut settings = self.settings.clone();
         settings.active_profile = Some(key.clone());
-        if self.save(settings, Text::Selected) && switching {
-            self.disconnect();
-            self.reconnect_after_stop = Some(key);
-            self.event(Level::Info, Text::Switching);
+        if self.save(settings, Text::Selected) {
+            if was_group {
+                let rows = self.profile_rows();
+                if let Some(row) = rows.iter().position(|row| {
+                    matches!(row, ProfileRow::Server(index) if self.profiles[*index].dedup_key() == key)
+                }) {
+                    self.tables[Page::Profiles.index()].select(Some(row));
+                }
+            }
+            if switching {
+                self.disconnect();
+                self.reconnect_after_stop = Some(key);
+                self.event(Level::Info, Text::Switching);
+            }
         }
     }
 

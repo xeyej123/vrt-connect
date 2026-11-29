@@ -5,12 +5,17 @@ param(
     [string] $WintunDll,
     [string] $WintunSha256 = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE',
     [string] $Iscc,
+    [string] $DistDir,
     [switch] $SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$dist = Join-Path $repo 'dist'
+$dist = if ($DistDir) {
+    if ([IO.Path]::IsPathRooted($DistDir)) { $DistDir } else { Join-Path $repo $DistDir }
+} else {
+    Join-Path $repo 'dist'
+}
 $payload = Join-Path $dist 'installer-payload'
 $installerOut = Join-Path $dist 'installer'
 if (-not $CargoTarget) {
@@ -135,7 +140,7 @@ Assert-Hash (Join-Path $payload 'cores\xray\26.11.9\xray.exe') '1CA7A2CF61BA2C5D
 Assert-Hash (Join-Path $payload 'wintun\wintun.dll') $WintunSha256
 
 $version = (& $exe --version | Out-String).Trim()
-if ($version -notmatch '0\.1\.0-alpha\.5') {
+if ($version -notmatch '0\.1\.0-alpha\.6') {
     throw "Unexpected vrt.exe version: $version"
 }
 $exeBytes = [IO.File]::ReadAllBytes($exe)
@@ -161,7 +166,12 @@ $rows = Get-ChildItem -LiteralPath $payload -Recurse -File |
 $rows | Set-Content -LiteralPath (Join-Path $payload 'SHA256SUMS.txt') -Encoding ASCII
 
 New-Item -ItemType Directory -Force -Path $installerOut | Out-Null
-& $Iscc (Join-Path $repo 'installer\VRT-Connect.iss')
+$isccArgs = @((Join-Path $repo 'installer\VRT-Connect.iss'))
+if ($DistDir) {
+    $isccArgs += "/DPayloadDir=$payload"
+    $isccArgs += "/DOutputDir=$installerOut"
+}
+& $Iscc @isccArgs
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }

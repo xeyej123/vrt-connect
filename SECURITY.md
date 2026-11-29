@@ -6,7 +6,8 @@ VRT Connect is in public alpha. Security fixes are applied to the latest `0.1.x`
 
 | Version | Supported |
 | --- | --- |
-| 0.1.0-alpha.5 | Yes |
+| 0.1.0-alpha.6 | Yes |
+| 0.1.0-alpha.5 | No |
 | 0.1.0-alpha.4 | No |
 | 0.1.0-alpha.3 | No |
 | 0.1.0-alpha.2 | No |

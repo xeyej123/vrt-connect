@@ -160,6 +160,31 @@ def run_main(exe, idle_redraw):
                 assert saw(transcript, start, logo, 2), f"logo missing in theme cycle {index + 1}"
                 assert saw(transcript, start, company, 2), f"company line missing in theme cycle {index + 1}"
             print("TUI logo present in all seven themes at 120x40")
+            send_keys(keyboard, "2")
+            time.sleep(0.2)
+            assert saw(transcript, 0, b"Velvet VPN", 2), "Velvet provider group missing"
+            assert saw(transcript, 0, b"Quattro VPN", 2), "Quattro provider group missing"
+            assert saw(transcript, 0, b"Manual profiles", 2), "manual group missing"
+            assert saw(transcript, 0, "▀".encode(), 2) or saw(transcript, 0, "▄".encode(), 2), "pixel flag missing"
+            start = len(transcript)
+            send_keys(keyboard, " ")
+            time.sleep(0.2)
+            assert saw(transcript, start, "▸".encode(), 2), "Space did not collapse the selected group"
+            start = len(transcript)
+            send_keys(keyboard, " ")
+            time.sleep(0.2)
+            assert saw(transcript, start, "▾".encode(), 2), "Space did not expand the selected group"
+            start = len(transcript)
+            keyboard.write(b"\x1b[<0;30;13M\x1b[<0;30;13m")
+            time.sleep(0.2)
+            assert saw(transcript, start, "▸".encode(), 2), "mouse click did not collapse the provider group"
+            send_keys(keyboard, " ")
+            send_keys(keyboard, "l")
+            time.sleep(0.2)
+            assert saw(transcript, 0, "Ручные профили".encode(), 2), "Russian provider group missing"
+            send_keys(keyboard, "1")
+            send_keys(keyboard, "l")
+            time.sleep(0.2)
             base, at = cpu_seconds(proc.process), time.monotonic()
             time.sleep(5)
             print(f"Idle CPU relative to one core: {(cpu_seconds(proc.process) - base) / (time.monotonic() - at):.2%}")
@@ -201,9 +226,10 @@ def run_main(exe, idle_redraw):
     assert "\ufffd" not in text, "ConPTY sent a replacement character"
     for expected in ("Dashboard", "Profiles", "Subscriptions", "Settings", "Профили"):
         assert expected in text, f"missing screen title {expected}"
-    assert "🇯🇵" in text and any("\u2801" <= ch <= "\u28ff" for ch in text), "flag or Braille chart missing"
+    assert "🇯🇵" not in text, "system emoji flag was not replaced"
+    assert "👩" in text or "🎮" in text, "non-flag emoji missing"
+    assert any("\u2801" <= ch <= "\u28ff" for ch in text), "Braille chart missing"
     print(f"ConPTY resize passed (104 resizes, {len(transcript)} bytes, valid UTF-8)")
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

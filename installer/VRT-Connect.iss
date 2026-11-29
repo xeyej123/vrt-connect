@@ -2,10 +2,15 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.5"
+#define AppVersion "0.1.0-alpha.6"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
+#ifndef PayloadDir
 #define PayloadDir "..\dist\installer-payload"
+#endif
+#ifndef OutputDir
+#define OutputDir "..\dist\installer"
+#endif
 
 [Setup]
 AppId={{080F2728-A1DF-4F2E-BD90-218A817193EE}
@@ -17,8 +22,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.5
-VersionInfoProductVersion=0.1.0.5
+VersionInfoVersion=0.1.0.6
+VersionInfoProductVersion=0.1.0.6
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
@@ -27,8 +32,8 @@ VersionInfoCopyright=Copyright (C) 2026 Vector Runtime Technologies
 DefaultDirName={autopf}\VRT Connect
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-OutputDir=..\dist\installer
 OutputBaseFilename=VRT-Connect-Setup-x64
+OutputDir={#OutputDir}
 SetupIconFile=..\assets\vrt.ico
 UninstallDisplayIcon={app}\vrt.exe
 UninstallDisplayName={#AppName}

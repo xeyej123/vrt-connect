@@ -13,6 +13,9 @@ pub struct Subscription {
     /// Source URL; None for manual/file imports. Contains token — treat as secret.
     pub url: Option<String>,
     pub title: String,
+    /// User-defined title; takes precedence over the provider title.
+    #[serde(default)]
+    pub custom_title: Option<String>,
     pub servers: Vec<ServerProfile>,
     #[serde(default)]
     pub userinfo: Option<SubscriptionUserinfo>,
@@ -25,11 +28,19 @@ pub struct Subscription {
 }
 
 impl Subscription {
+    pub fn display_title(&self) -> &str {
+        self.custom_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(&self.title)
+    }
+
     /// Redacted summary safe for logs/JSON output (no URL token).
     pub fn summary(&self) -> SubscriptionSummary<'_> {
         SubscriptionSummary {
             id: &self.id,
-            title: &self.title,
+            title: self.display_title(),
             server_count: self.servers.len(),
             has_url: self.url.is_some(),
             userinfo: self.userinfo.as_ref(),
@@ -62,6 +73,8 @@ pub enum StoreError {
     Fetch(#[from] FetchError),
     #[error("subscription not found: {0}")]
     NotFound(String),
+    #[error("invalid subscription title")]
+    InvalidTitle,
 }
 
 /// Persistent subscription store: one JSON file per subscription under subscriptions/.
@@ -101,7 +114,7 @@ impl SubscriptionStore {
                 }
             }
         }
-        subs.sort_by(|a, b| a.title.cmp(&b.title));
+        subs.sort_by(|a, b| a.display_title().cmp(b.display_title()));
         Ok(Self {
             dir: dir.to_path_buf(),
             subs,
@@ -148,6 +161,7 @@ impl SubscriptionStore {
             id: id.clone(),
             url: None,
             title: outcome.profile_title.unwrap_or_else(|| title.to_string()),
+            custom_title: None,
             servers: outcome.servers,
             userinfo: None,
             announce: None,
@@ -183,6 +197,7 @@ impl SubscriptionStore {
                 .profile_title
                 .or(outcome.profile_title)
                 .unwrap_or_else(|| fallback_title.to_string()),
+            custom_title: None,
             servers: outcome.servers,
             userinfo: fetched.userinfo,
             announce: fetched.announce,
@@ -278,6 +293,24 @@ impl SubscriptionStore {
         Ok(())
     }
 
+    /// Rename a subscription without changing its stable id or its servers.
+    pub fn rename(&mut self, id: &str, title: &str) -> Result<(), StoreError> {
+        let title = title.trim();
+        if title.is_empty() || title.len() > 120 {
+            return Err(StoreError::InvalidTitle);
+        }
+        let snapshot = {
+            let sub = self
+                .subs
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or_else(|| StoreError::NotFound(id.into()))?;
+            sub.custom_title = Some(title.to_owned());
+            sub.clone()
+        };
+        self.persist(&snapshot)
+    }
+
     pub fn set_favorite(
         &mut self,
         sub_id: &str,
@@ -345,7 +378,7 @@ mod tests {
 
         let store2 = SubscriptionStore::open(&dir).unwrap();
         assert_eq!(store2.list().len(), 1);
-        assert_eq!(store2.get(&id).unwrap().title, "Test sub");
+        assert_eq!(store2.get(&id).unwrap().display_title(), "Test sub");
         assert!(
             store2
                 .get(&id)

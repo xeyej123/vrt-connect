@@ -5,6 +5,7 @@ enum SubscriptionAction {
     Add(String),
     Refresh(String),
     Remove(String),
+    Rename(String, String),
 }
 
 impl App {
@@ -57,11 +58,18 @@ impl App {
             }
             (Page::Dashboard | Page::Profiles, KeyCode::Char('p')) => self.probe(),
             (Page::Profiles, KeyCode::Enter) => self.select_profile(),
+            (Page::Profiles, KeyCode::Char(' ')) => self.toggle_selected_group(),
+            (Page::Profiles, KeyCode::Char('n')) => {
+                if let Some((id, title)) = self.selected_group_rename() {
+                    self.input(InputKind::Rename(id), title);
+                }
+            }
             (Page::Profiles, KeyCode::Char('s')) => {
                 self.sort = match self.sort {
+                    Sort::Country => Sort::Name,
                     Sort::Name => Sort::Protocol,
                     Sort::Protocol => Sort::Latency,
-                    Sort::Latency => Sort::Name,
+                    Sort::Latency => Sort::Country,
                 };
                 self.tables[self.page.index()] = TableState::default();
             }
@@ -78,6 +86,16 @@ impl App {
             }
             (Page::Subscriptions, KeyCode::Char('a')) => {
                 self.input(InputKind::Subscription, String::new())
+            }
+            (Page::Subscriptions, KeyCode::Char('n')) => {
+                if let Some(sub) = self.selected_row().and_then(|i| self.store.list().get(i))
+                    && sub.url.is_some()
+                {
+                    self.input(
+                        InputKind::Rename(sub.id.clone()),
+                        sub.display_title().to_owned(),
+                    );
+                }
             }
             (Page::Subscriptions, KeyCode::Char('r') | KeyCode::Delete) => {
                 if let Some(sub) = self.selected_row().and_then(|i| self.store.list().get(i)) {
@@ -355,6 +373,15 @@ impl App {
                 }
                 self.subscriptions(SubscriptionAction::Add(value.to_owned()));
             }
+            InputKind::Rename(id) => {
+                if self.subscription.is_some() {
+                    return Err(Text::Busy);
+                }
+                if value.is_empty() || value.len() > 120 {
+                    return Err(Text::InvalidValue);
+                }
+                self.subscriptions(SubscriptionAction::Rename(id.clone(), value.to_owned()));
+            }
             InputKind::Setting(setting) => {
                 let mut settings = self.settings.clone();
                 match setting {
@@ -539,6 +566,10 @@ impl App {
                         .remove(&id)
                         .map(|_| Text::SubDeleted)
                         .map_err(subscription_message),
+                    SubscriptionAction::Rename(id, title) => store
+                        .rename(&id, &title)
+                        .map(|_| Text::SubRenamed)
+                        .map_err(subscription_message),
                     operation => {
                         let fetcher = SubscriptionFetcher::default()
                             .with_installation(
@@ -554,7 +585,9 @@ impl App {
                             SubscriptionAction::Refresh(id) => {
                                 store.update(&id, &fetcher).await.map(|_| Text::SubUpdated)
                             }
-                            SubscriptionAction::Remove(_) => unreachable!(),
+                            SubscriptionAction::Remove(_) | SubscriptionAction::Rename(_, _) => {
+                                unreachable!()
+                            }
                         }
                         .map_err(subscription_message)
                     }
@@ -663,6 +696,7 @@ fn subscription_message(error: StoreError) -> Text {
     match error {
         StoreError::Fetch(FetchError::DeviceLimit | FetchError::DeviceRequired) => Text::SubLimit,
         StoreError::Fetch(FetchError::InvalidUrl(_)) => Text::UrlInvalid,
+        StoreError::InvalidTitle => Text::InvalidValue,
         _ => Text::SubFailed,
     }
 }

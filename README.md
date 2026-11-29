@@ -15,14 +15,14 @@
 
 **Русский** | [English](README.en.md)
 
-[![Версия](https://img.shields.io/badge/version-0.1.0--alpha.5-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
+[![Версия](https://img.shields.io/badge/version-0.1.0--alpha.6-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
 [![Платформа](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#требования)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#сборка-из-исходников)
 [![Лицензия](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
 
 > Лёгкий нативный VPN-клиент на Rust с терминальным интерфейсом, системным TUN и раздельным туннелированием приложений.
 
-**Публичная альфа `v0.1.0-alpha.5`.** Только Windows 11 x64. Перед подключением прочитайте раздел [Ограничения альфы](#ограничения-альфы).
+**Публичная альфа `v0.1.0-alpha.6`.** Только Windows 11 x64. Перед подключением прочитайте раздел [Ограничения альфы](#ограничения-альфы).
 
 ---
 
@@ -97,17 +97,17 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 .\scripts\Build-Portable.ps1
 ```
 
-Результат: `dist\portable\vrt-0.1.0-alpha.5-windows-x64.zip` и `SHA256SUMS.txt`.
+Результат: `dist\portable\vrt-0.1.0-alpha.6-windows-x64.zip` и `SHA256SUMS.txt`.
 
 Установщик не подписан Authenticode: UAC и SmartScreen могут предупредить о неизвестном издателе. Проверяйте SHA-256 перед запуском.
 
 ### Релизный архив
 
-1. Скачайте `vrt-0.1.0-alpha.5-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).
+1. Скачайте `vrt-0.1.0-alpha.6-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).
 2. Проверьте архив:
 
    ```powershell
-   Get-FileHash .\vrt-0.1.0-alpha.5-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\vrt-0.1.0-alpha.6-windows-x64.zip -Algorithm SHA256
    ```
 
    Хеш должен совпасть со значением в `SHA256SUMS.txt`.
@@ -118,7 +118,7 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 Состав архива:
 
 ```text
-vrt-0.1.0-alpha.5-windows-x64\
+vrt-0.1.0-alpha.6-windows-x64\
   vrt.exe
   cores\
     sing-box\1.14.5\sing-box.exe

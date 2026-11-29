@@ -84,6 +84,8 @@ pub struct AppSettings {
     pub theme: String,
     /// Stable profile identity selected in the interactive client.
     pub active_profile: Option<String>,
+    /// Provider group ids explicitly collapsed by the user.
+    pub collapsed_groups: Vec<String>,
     pub animations: bool,
     pub reduced_colors: bool,
     pub routing_mode: RoutingMode,
@@ -120,6 +122,7 @@ impl Default for AppSettings {
             language: Language::En,
             theme: "default".into(),
             active_profile: None,
+            collapsed_groups: Vec::new(),
             animations: true,
             reduced_colors: false,
             routing_mode: RoutingMode::default(),

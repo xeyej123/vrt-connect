@@ -4,6 +4,26 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.6] - 2026-11-29
+
+### Added
+
+- Local Rust/Ratatui pixel flags for ISO 3166-1 alpha-2 countries: 5×4 RGB bitmaps rendered with `▀`, `▄` and `█`, uniform size, real country colours and a neutral marker for unknown countries. No images, emoji fonts, network or graphics libraries.
+- Country resolution from `country_hint`, flag emoji and server names; flag emoji is removed from displayed names.
+- Collapsible subscription/provider groups keyed by the stable subscription id, with user titles, server counts, expanded markers and an active-server marker that remains visible when collapsed.
+- Space and mouse toggling, persistent collapsed state in settings, and `N` subscription rename with a separate custom title that survives updates.
+- Country, name, protocol and latency sorting inside each provider group without mixing providers.
+
+### Fixed
+
+- Profile selection remains compatible with grouped headers: Enter on a group selects its first server and moves the cursor into the group; Space and mouse only change visual expansion.
+- Rows use two terminal lines for flags, with variable-height mouse hit regions; resize and empty-filter states remain safe.
+- Provider membership is derived from `subscription_id`, so subscription refresh keeps servers in their group and collapsed state is not lost.
+
+### Changed
+
+- Version bumped to `0.1.0-alpha.6`; the build is prepared in a separate target directory and is not installed or published until approval.
+
 ## [0.1.0-alpha.5] - 2026-11-29
 
 ### Fixed

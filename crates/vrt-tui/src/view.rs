@@ -16,7 +16,8 @@ use vrt_config::{RouteAction, SplitMode};
 use vrt_themes::Rgb;
 
 use crate::{
-    app::{self, App, Confirm, Dialog, InputKind, Level, Page, Picker, Setting},
+    app::{self, App, Confirm, Dialog, InputKind, Level, Page, Picker, ProfileRow, Setting},
+    flags,
     i18n::Text,
 };
 
@@ -26,6 +27,7 @@ const LOGO: &str = include_str!("../../../assets/ascii/vrt.txt");
 pub enum Target {
     Page(Page),
     Row(usize),
+    Group(usize),
     DialogRow(usize),
     Connect,
     Disconnect,
@@ -281,14 +283,21 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
     .areas(area);
     let [about, control] =
         Layout::horizontal([C::Min(1), C::Length(if wide { 19 } else { 15 })]).areas(summary);
+    let [flag_area, about] =
+        Layout::horizontal([C::Length(flags::FLAG_WIDTH), C::Min(1)]).areas(about);
     let active = app.session.as_ref();
     let profile = active
         .map(|session| &session.profile)
         .or_else(|| app.selected_profile());
     let name = profile
-        .map(|p| visible(&p.name))
+        .map(|p| visible(&flags::strip_emoji_flag(&p.name)))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.t(Text::Na).into());
+    let country = profile.and_then(|p| flags::country_code(p.country_hint.as_deref(), &p.name));
+    frame.render_widget(
+        Paragraph::new(profile.map_or_else(Vec::new, |_| flags::lines(country, c.muted).to_vec())),
+        flag_area,
+    );
     let protocol = profile
         .map(|p| p.protocol.as_str())
         .unwrap_or_else(|| app.t(Text::Na));
@@ -481,13 +490,15 @@ struct Data {
     header: Vec<&'static str>,
     widths: Vec<C>,
     rows: Vec<Row<'static>>,
+    row_heights: Vec<u16>,
+    row_targets: Option<Vec<Target>>,
     empty: Option<Text>,
     details: Option<String>,
 }
 
 fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
     app.normalize_selection();
-    let data = page_data(app, area.width, c);
+    let mut data = page_data(app, area.width, c);
     let has_details = data.details.is_some() && area.height >= 5;
     let [heading, table, details] = Layout::vertical([
         C::Length(if data.heading.is_empty() { 0 } else { 1 }),
@@ -507,6 +518,8 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
         );
     } else {
         let count = data.rows.len();
+        let row_targets = data.row_targets.take();
+        let row_heights = data.row_heights.clone();
         let state = &mut app.tables[app.page.index()];
         render_table(
             frame,
@@ -519,7 +532,11 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
             c,
             state,
         );
-        table_hits(hits, table, state.offset(), count, false);
+        if let Some(targets) = row_targets {
+            table_hits_custom(hits, table, state.offset(), &row_heights, &targets);
+        } else {
+            table_hits(hits, table, state.offset(), count, false);
+        }
     }
     if has_details && let Some(details_line) = data.details {
         frame.render_widget(Paragraph::new(details_line).style(c.label()), details);
@@ -535,6 +552,8 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
         header: Vec::new(),
         widths: Vec::new(),
         rows: Vec::new(),
+        row_heights: Vec::new(),
+        row_targets: None,
         empty: None,
         details: None,
     };
@@ -555,38 +574,96 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
             ))];
             data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
             data.widths = vec![
-                C::Length(2),
+                C::Length(flags::FLAG_WIDTH),
                 C::Min(8),
                 C::Length(if compact { 10 } else { 14 }),
                 C::Length(if compact { 8 } else { 16 }),
             ];
             let active = app.selected_profile().map(|p| p.dedup_key());
-            for (row, index) in app.profile_rows().into_iter().enumerate() {
-                let p = &app.profiles[index];
-                let id = p.dedup_key();
-                let on = active.as_ref() == Some(&id);
-                let latency = app
-                    .latencies
-                    .get(&id)
-                    .map_or_else(|| t(Text::Na).into(), |n| format!("{n} ms"));
-                if row == selected {
-                    data.details = Some(format!(
-                        " {}{}:{}",
-                        if on {
-                            format!("{}  ·  ", t(Text::Active))
+            let groups = app.profile_groups();
+            let rows = app.profile_rows();
+            data.row_targets = Some(Vec::with_capacity(rows.len()));
+            data.row_heights = Vec::with_capacity(rows.len());
+            for (row, item) in rows.into_iter().enumerate() {
+                match item {
+                    ProfileRow::Group(group_index) => {
+                        let group = &groups[group_index];
+                        let marker = if group.collapsed { "▸" } else { "▾" };
+                        let title = visible(&group.title);
+                        if row == selected {
+                            data.details = Some(format!(
+                                " {}  ·  {} {}",
+                                title,
+                                group.servers.len(),
+                                t(Text::Count)
+                            ));
+                        }
+                        data.rows.push(
+                            Row::new(vec![
+                                Cell::from(marker).style(Style::default().fg(c.accent)),
+                                Cell::from(format!(
+                                    "{} ({}){}",
+                                    title,
+                                    group.servers.len(),
+                                    if group.active { "  ●" } else { "" }
+                                ))
+                                .style(Style::default().fg(c.accent)),
+                                Cell::from(""),
+                                Cell::from(""),
+                            ])
+                            .height(1),
+                        );
+                        data.row_heights.push(1);
+                        data.row_targets
+                            .as_mut()
+                            .expect("profile targets")
+                            .push(Target::Group(group_index));
+                    }
+                    ProfileRow::Server(index) => {
+                        let p = &app.profiles[index];
+                        let id = p.dedup_key();
+                        let on = active.as_ref() == Some(&id);
+                        let latency = app
+                            .latencies
+                            .get(&id)
+                            .map_or_else(|| t(Text::Na).into(), |n| format!("{n} ms"));
+                        if row == selected {
+                            data.details = Some(format!(
+                                " {}{}:{}",
+                                if on {
+                                    format!("{}  ·  ", t(Text::Active))
+                                } else {
+                                    String::new()
+                                },
+                                visible(&p.address),
+                                p.port
+                            ));
+                        }
+                        let country = flags::country_code(p.country_hint.as_deref(), &p.name);
+                        let name = flags::strip_emoji_flag(&p.name);
+                        let name = if name.trim().is_empty() {
+                            visible(&p.name)
                         } else {
-                            String::new()
-                        },
-                        visible(&p.address),
-                        p.port
-                    ));
+                            visible(&name)
+                        };
+                        data.rows.push(
+                            Row::new(vec![
+                                Cell::from(ratatui::text::Text::from(
+                                    flags::lines(country, c.muted).to_vec(),
+                                )),
+                                Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
+                                Cell::from(p.protocol.as_str()),
+                                Cell::from(latency),
+                            ])
+                            .height(flags::FLAG_HEIGHT),
+                        );
+                        data.row_heights.push(flags::FLAG_HEIGHT);
+                        data.row_targets
+                            .as_mut()
+                            .expect("profile targets")
+                            .push(Target::Row(row));
+                    }
                 }
-                data.rows.push(Row::new(vec![
-                    Cell::from(if on { "•" } else { "" }).style(Style::default().fg(c.accent)),
-                    Cell::from(visible(&p.name)),
-                    Cell::from(p.protocol.as_str()),
-                    Cell::from(latency),
-                ]));
             }
             data.empty = Some(if app.profiles.is_empty() {
                 Text::NoProfiles
@@ -629,9 +706,9 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                     })
                     .unwrap_or_else(|| t(Text::Na).into());
                 let title = if sub.last_error.is_some() {
-                    format!("! {}", visible(&sub.title))
+                    format!("! {}", visible(sub.display_title()))
                 } else {
-                    visible(&sub.title)
+                    visible(sub.display_title())
                 };
                 let mut row = vec![
                     Cell::from(title),
@@ -850,6 +927,27 @@ fn table_hits(hits: &mut Hits, area: Rect, offset: usize, count: usize, modal: b
     }
 }
 
+fn table_hits_custom(
+    hits: &mut Hits,
+    area: Rect,
+    offset: usize,
+    heights: &[u16],
+    targets: &[Target],
+) {
+    let mut y = area.y.saturating_add(1);
+    for (height, target) in heights.iter().zip(targets).skip(offset) {
+        if y >= area.bottom() {
+            break;
+        }
+        let visible = (*height).min(area.bottom().saturating_sub(y));
+        if visible == 0 {
+            break;
+        }
+        hits.add(Rect::new(area.x, y, area.width, visible), *target);
+        y = y.saturating_add(*height);
+    }
+}
+
 fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
     let lang = app.settings.language;
     let t = |text| crate::i18n::get(lang, text);
@@ -862,6 +960,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         Dialog::Input { kind, .. } => (
             match kind {
                 InputKind::Subscription => Text::AddUrl,
+                InputKind::Rename(_) => Text::RenameSub,
                 InputKind::Search(_) => Text::Search,
                 InputKind::Setting(setting) => setting.title(),
             },

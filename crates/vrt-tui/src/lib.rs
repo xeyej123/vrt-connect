@@ -1,4 +1,5 @@
 mod app;
+mod flags;
 mod i18n;
 #[cfg(any(test, feature = "terminal-preview"))]
 pub mod preview;
@@ -189,6 +190,12 @@ fn mouse(
                     app.tables[app.page.index()].select(Some(row));
                     if double {
                         app.key(key(KeyCode::Enter));
+                    }
+                }
+                Some(Target::Group(row)) => {
+                    app.tables[app.page.index()].select(Some(row));
+                    if !double {
+                        app.toggle_selected_group();
                     }
                 }
                 Some(Target::DialogRow(row)) => {
