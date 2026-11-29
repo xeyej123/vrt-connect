@@ -133,7 +133,7 @@ Assert-Hash (Join-Path $payload 'cores\xray\26.11.9\xray.exe') '1CA7A2CF61BA2C5D
 Assert-Hash (Join-Path $payload 'wintun\wintun.dll') $WintunSha256
 
 $version = (& $exe --version | Out-String).Trim()
-if ($version -notmatch '0\.1\.0-alpha\.1') {
+if ($version -notmatch '0\.1\.0-alpha\.2') {
     throw "Unexpected vrt.exe version: $version"
 }
 $exeBytes = [IO.File]::ReadAllBytes($exe)
@@ -159,7 +159,7 @@ $rows = Get-ChildItem -LiteralPath $payload -Recurse -File |
 $rows | Set-Content -LiteralPath (Join-Path $payload 'SHA256SUMS.txt') -Encoding ASCII
 
 New-Item -ItemType Directory -Force -Path $installerOut | Out-Null
-& $Iscc '/Qp' (Join-Path $repo 'installer\VRT-Connect.iss')
+& $Iscc (Join-Path $repo 'installer\VRT-Connect.iss')
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }

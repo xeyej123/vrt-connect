@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.1"
+#define AppVersion "0.1.0-alpha.2"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
 #define PayloadDir "..\dist\installer-payload"
@@ -17,8 +17,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.1
-VersionInfoProductVersion=0.1.0.1
+VersionInfoVersion=0.1.0.2
+VersionInfoProductVersion=0.1.0.2
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
@@ -92,7 +92,7 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\{#AppName}\{#AppName}.lnk"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
 Name: "{autoprograms}\{#AppName}\Uninstall {#AppName}.lnk"; Filename: "{uninstallexe}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:UninstallAppComment}"
-Name: "{userdesktop}\{#AppName}.lnk"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}.lnk"; Filename: "{app}\vrt.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\vrt.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
