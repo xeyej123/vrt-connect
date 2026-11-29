@@ -4,6 +4,20 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.5] - 2026-11-29
+
+### Fixed
+
+- Replaced the TUI wordmark with the exact supplied Unicode block logo. The company line and slogan now sit directly below it, the logo uses the active theme's accent color, and no gradient is applied inside the TUI.
+- The TUI header is 9 rows when the wordmark fits and falls back to the compact `VRT Connect` label when the window is narrower or shorter.
+- Terminal-preview rendering tests now assert the exact logo and subtitles in all seven built-in themes, compact fallback sizes and resize transitions.
+- The installer shortcut archiver now moves only shortcuts that target a portable VRT copy; the single installed `VRT Connect.lnk` is preserved.
+
+### Changed
+
+- Version bumped to `0.1.0-alpha.5`; the release is prepared locally and is not published on GitHub until visual review. External PNG/ICO assets, the EXE icon and installer artwork are unchanged.
+- Live verification: alpha.5 setup exited 0, client and service report `0.1.0-alpha.5`, service Running, the 7-file user-data manifest is byte-identical before/after, the single `VRT Connect` shortcut launches and closes, and `tun-preflight` succeeds.
+
 ## [0.1.0-alpha.4] - 2026-11-29
 
 ### Fixed

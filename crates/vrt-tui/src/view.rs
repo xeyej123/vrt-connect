@@ -121,7 +121,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) -> Hits {
     let logo = area.height >= 25 && area.width >= 66;
     let tall = area.height >= 18;
     let [header, middle, footer] = Layout::vertical([
-        C::Length(if logo { 4 } else { 2 }),
+        C::Length(if logo { 9 } else { 2 }),
         C::Min(2),
         C::Length(if tall { 3 } else { 2 }),
     ])
@@ -170,21 +170,14 @@ fn header_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, logo: boo
         "VRT Connect",
         Style::default().fg(c.text).add_modifier(Modifier::BOLD),
     );
-    let slogan = Line::styled("BEYOND THE INTERFACE", c.label());
     if logo {
-        let [art, brand] = Layout::horizontal([C::Length(23), C::Min(1)]).areas(body);
-        frame.render_widget(
-            Paragraph::new(LOGO.trim_end()).style(Style::default().fg(c.accent)),
-            art,
-        );
-        frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(headline),
-                Line::styled("Vector Runtime Technologies", c.label()),
-                slogan,
-            ]),
-            brand,
-        );
+        let mut lines = Vec::with_capacity(8);
+        for line in LOGO.trim_end().lines() {
+            lines.push(Line::styled(line.to_owned(), Style::default().fg(c.accent)));
+        }
+        lines.push(Line::styled("Vector Runtime Technologies", c.label()));
+        lines.push(Line::styled("BEYOND THE INTERFACE", c.label()));
+        frame.render_widget(Paragraph::new(lines), body);
     } else {
         frame.render_widget(
             Paragraph::new(Line::from(vec![Span::raw(" "), headline])),

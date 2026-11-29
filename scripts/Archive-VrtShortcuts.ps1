@@ -43,7 +43,7 @@ try {
         if (Test-PortableTarget $shortcut.TargetPath $shortcut.Arguments) {
             Move-ToBackup $link 'VRT Connect (portable).lnk'
         } else {
-            Move-ToBackup $link 'VRT Connect (duplicate).lnk'
+            Add-Log ('Kept the installed launcher: ' + $link)
         }
     }
     $legacy = Join-Path $desktop 'VRT Connect.lnk.lnk'

@@ -282,11 +282,38 @@ mod tests {
                                     x += width;
                                 }
                             }
+                            if modal.is_none() && w >= 38 && h >= 12 {
+                                let rendered = (0..h)
+                                    .map(|y| {
+                                        (0..w).map(|x| logical[(x, y)].symbol()).collect::<String>()
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                if w >= 66 && h >= 25 {
+                                    assert!(
+                                        rendered.contains("██╗   ██╗██████╗ ████████╗"),
+                                        "{w}x{h}: logo missing"
+                                    );
+                                    assert!(
+                                        rendered.contains("Vector Runtime Technologies"),
+                                        "{w}x{h}: company line missing"
+                                    );
+                                    assert!(
+                                        rendered.contains("BEYOND THE INTERFACE"),
+                                        "{w}x{h}: slogan missing"
+                                    );
+                                } else {
+                                    assert!(
+                                        rendered.contains("VRT Connect"),
+                                        "{w}x{h}: compact wordmark missing"
+                                    );
+                                }
+                            }
                             if w < 38 || h < 12 {
                                 assert!(hits.at(0, 0).is_none());
                             } else if modal.is_none() {
                                 assert!(matches!(
-                                    hits.at(0, if h >= 25 && w >= 66 { 4 } else { 2 }),
+                                    hits.at(0, if h >= 25 && w >= 66 { 9 } else { 2 }),
                                     Some(Target::Page(Page::Dashboard))
                                 ));
                             }

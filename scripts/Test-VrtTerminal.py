@@ -145,6 +145,21 @@ def run_main(exe, idle_redraw):
                 time.sleep(0.02)
             assert b"Dashboard" in transcript, f"initial frame absent ({len(transcript)} captured bytes)"
             time.sleep(0.25)
+            assert resize_pty(console, Coord(120, 40)) == 0
+            time.sleep(0.3)
+            logo = "██╗   ██╗██████╗ ████████╗".encode()
+            company = b"Vector Runtime Technologies"
+            slogan = b"BEYOND THE INTERFACE"
+            assert saw(transcript, 0, logo, 2), "TUI logo missing at 120x40"
+            assert saw(transcript, 0, company, 2), "company line missing at 120x40"
+            assert saw(transcript, 0, slogan, 2), "slogan missing at 120x40"
+            for index in range(7):
+                start = len(transcript)
+                send_keys(keyboard, "t")
+                time.sleep(0.2)
+                assert saw(transcript, start, logo, 2), f"logo missing in theme cycle {index + 1}"
+                assert saw(transcript, start, company, 2), f"company line missing in theme cycle {index + 1}"
+            print("TUI logo present in all seven themes at 120x40")
             base, at = cpu_seconds(proc.process), time.monotonic()
             time.sleep(5)
             print(f"Idle CPU relative to one core: {(cpu_seconds(proc.process) - base) / (time.monotonic() - at):.2%}")

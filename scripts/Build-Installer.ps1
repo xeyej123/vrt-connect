@@ -135,7 +135,7 @@ Assert-Hash (Join-Path $payload 'cores\xray\26.11.9\xray.exe') '1CA7A2CF61BA2C5D
 Assert-Hash (Join-Path $payload 'wintun\wintun.dll') $WintunSha256
 
 $version = (& $exe --version | Out-String).Trim()
-if ($version -notmatch '0\.1\.0-alpha\.4') {
+if ($version -notmatch '0\.1\.0-alpha\.5') {
     throw "Unexpected vrt.exe version: $version"
 }
 $exeBytes = [IO.File]::ReadAllBytes($exe)
