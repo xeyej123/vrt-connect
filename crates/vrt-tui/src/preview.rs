@@ -67,7 +67,7 @@ fn fixture(root: &std::path::Path) -> Result<App, Box<dyn std::error::Error + Se
     seed_provider(
         &directory,
         "Velvet VPN",
-        "socks://127.0.0.1:1101#🇯🇵 Tokyo\nsocks://127.0.0.1:1102#🇷🇺 Moscow\nsocks://127.0.0.1:1103#🇳🇱 Amsterdam",
+        "socks://127.0.0.1:1101#🇯🇵 Tokyo\nsocks://127.0.0.1:1102#🇷🇺 Moscow\nsocks://127.0.0.1:1103#🇳🇱 Amsterdam\nsocks://127.0.0.1:1104#🇺🇦 Kyiv",
     )?;
     seed_provider(
         &directory,
@@ -215,6 +215,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
             KeyCode::Up => app.move_row(-1),
             KeyCode::Down => app.move_row(1),
             KeyCode::Char(' ') => app.toggle_selected_group(),
+            KeyCode::Char('g') => app.flag_style = app.flag_style.next(),
             KeyCode::Char(ch) => match preview_dialog(ch) {
                 Some(dialog) => app.dialog = Some(dialog),
                 None => return false,
@@ -244,6 +245,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
 mod tests {
     use super::*;
     use crate::app::ProfileRow;
+    use crate::flags::FlagStyle;
     use ratatui::{Terminal, backend::TestBackend};
     use unicode_width::UnicodeWidthStr;
 
@@ -328,6 +330,45 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("provider rename did not reach the group");
+    }
+
+    #[test]
+    fn all_flag_styles_render_in_the_profile_list() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = fixture(&scratch.0).unwrap();
+        app.set_page(Page::Profiles);
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        for style in FlagStyle::ALL {
+            app.flag_style = style;
+            terminal
+                .draw(|frame| {
+                    view::draw(frame, &mut app);
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let text = (0..40)
+                .map(|y| {
+                    (0..160)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                text.contains("Velvet VPN"),
+                "{}: provider group missing",
+                style.label()
+            );
+            match style {
+                FlagStyle::Iso => assert!(text.contains("RU") || text.contains("UA")),
+                FlagStyle::Half => assert!(text.contains('▀')),
+                FlagStyle::Chips => assert!(text.contains('█')),
+                FlagStyle::Fractional => {
+                    assert!(text.contains('▔') || text.contains('▁'))
+                }
+                FlagStyle::Micro => assert!(text.contains('▀') || text.contains('▄')),
+            };
+        }
     }
 
     #[test]
@@ -484,10 +525,6 @@ mod tests {
                                             rendered.contains("Velvet VPN")
                                                 && rendered.contains("Quattro VPN"),
                                             "{w}x{h}: provider groups missing"
-                                        );
-                                        assert!(
-                                            rendered.contains('▀') || rendered.contains('▄'),
-                                            "{w}x{h}: pixel flag missing"
                                         );
                                     }
                                 } else {

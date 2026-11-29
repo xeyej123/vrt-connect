@@ -10,8 +10,66 @@ use ratatui::{
     text::{Line, Span},
 };
 
-pub const FLAG_WIDTH: u16 = 6;
-pub const FLAG_HEIGHT: u16 = 2;
+pub const MICRO_WIDTH: u16 = 6;
+pub const MICRO_HEIGHT: u16 = 2;
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlagStyle {
+    Iso,
+    Half,
+    Chips,
+    Fractional,
+    Micro,
+}
+
+#[allow(dead_code)]
+impl FlagStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Iso,
+        Self::Half,
+        Self::Chips,
+        Self::Fractional,
+        Self::Micro,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Iso => Self::Half,
+            Self::Half => Self::Chips,
+            Self::Chips => Self::Fractional,
+            Self::Fractional => Self::Micro,
+            Self::Micro => Self::Iso,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Iso => "ISO",
+            Self::Half => "HALF",
+            Self::Chips => "CHIPS",
+            Self::Fractional => "FRAC",
+            Self::Micro => "MICRO",
+        }
+    }
+
+    pub fn width(self) -> u16 {
+        match self {
+            Self::Iso => 3,
+            Self::Half => 4,
+            Self::Chips => 3,
+            Self::Fractional => 4,
+            Self::Micro => MICRO_WIDTH,
+        }
+    }
+
+    pub fn row_height(self) -> u16 {
+        match self {
+            Self::Micro => MICRO_HEIGHT,
+            _ => 1,
+        }
+    }
+}
 
 type Rgb = (u8, u8, u8);
 
@@ -560,19 +618,120 @@ fn hint_code(name: &str) -> Option<&'static str> {
         .map(|(code, _)| *code)
 }
 
-/// Renders the flag as two 6-cell lines. The top line contains two colour
-/// rows; the lower line contains the third colour row plus a half-row gap in
-/// the background colour, so adjacent flags do not merge. Unknown countries use
-/// a neutral `?`.
-pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Line<'static>; 2] {
+fn color(flag: &FlagDef, digit: u8) -> Color {
+    let index = digit.checked_sub(b'0').map(usize::from).unwrap_or_default();
+    let (r, g, b) = flag.palette.get(index).copied().unwrap_or((80, 80, 80));
+    Color::Rgb(r, g, b)
+}
+
+pub(crate) fn width(style: FlagStyle) -> u16 {
+    style.width()
+}
+
+pub(crate) fn row_height(style: FlagStyle) -> u16 {
+    style.row_height()
+}
+
+/// Returns the horizontal colour bands if every source row is uniform.
+fn band_runs(flag: &FlagDef) -> Option<Vec<u8>> {
+    let mut runs = Vec::new();
+    for row in flag.rows {
+        let bytes = row.as_bytes();
+        let first = *bytes.first()?;
+        if bytes.iter().any(|value| *value != first) {
+            return None;
+        }
+        if runs.last() != Some(&first) {
+            runs.push(first);
+        }
+    }
+    Some(runs)
+}
+
+fn iso_line(code: Option<&str>, muted: Color, width: u16) -> Line<'static> {
+    let label = code.unwrap_or("?");
+    let width = usize::from(width);
+    Line::from(Span::styled(
+        format!("{label:<width$}"),
+        Style::default().fg(muted),
+    ))
+}
+
+fn two_band(flag: &FlagDef) -> Option<[Color; 2]> {
+    if flag.palette.len() != 2 {
+        return None;
+    }
+    let runs = band_runs(flag)?;
+    (runs.len() == 2).then(|| [color(flag, runs[0]), color(flag, runs[1])])
+}
+
+fn three_band(flag: &FlagDef) -> Option<[Color; 3]> {
+    if flag.palette.len() < 3 {
+        return None;
+    }
+    let runs = band_runs(flag)?;
+    (runs.len() == 3).then(|| {
+        [
+            color(flag, runs[0]),
+            color(flag, runs[1]),
+            color(flag, runs[2]),
+        ]
+    })
+}
+
+fn half_line(code: Option<&str>, muted: Color) -> Line<'static> {
+    let Some(flag) = code.and_then(lookup) else {
+        return iso_line(None, muted, FlagStyle::Half.width());
+    };
+    let Some([top, bottom]) = two_band(flag) else {
+        return iso_line(Some(flag.code), muted, FlagStyle::Half.width());
+    };
+    Line::from(
+        (0..FlagStyle::Half.width() as usize)
+            .map(|_| Span::styled("▀", Style::default().fg(top).bg(bottom)))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn chips_line(code: Option<&str>, muted: Color) -> Line<'static> {
+    let Some(flag) = code.and_then(lookup) else {
+        return iso_line(None, muted, FlagStyle::Chips.width());
+    };
+    let Some(colors) = three_band(flag) else {
+        return iso_line(Some(flag.code), muted, FlagStyle::Chips.width());
+    };
+    Line::from(
+        colors
+            .into_iter()
+            .map(|color| Span::styled("█", Style::default().fg(color)))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Experimental one-line attempt: fractional top/bottom strokes expose the
+/// limitation that a terminal cell has only foreground and background colours.
+fn fractional_line(code: Option<&str>, muted: Color) -> Line<'static> {
+    let Some(flag) = code.and_then(lookup) else {
+        return iso_line(None, muted, FlagStyle::Fractional.width());
+    };
+    let Some([top, middle, bottom]) = three_band(flag) else {
+        return iso_line(Some(flag.code), muted, FlagStyle::Fractional.width());
+    };
+    Line::from(vec![
+        Span::styled("▔", Style::default().fg(top).bg(middle)),
+        Span::styled("▀", Style::default().fg(top).bg(middle)),
+        Span::styled("▄", Style::default().fg(bottom).bg(middle)),
+        Span::styled("▁", Style::default().fg(bottom).bg(middle)),
+    ])
+}
+
+fn micro_lines(code: Option<&str>, muted: Color, background: Color) -> [Line<'static>; 2] {
     let Some(flag) = code.and_then(lookup) else {
         return [
             Line::from(Span::styled("  ?   ", Style::default().fg(muted))),
             Line::from("      "),
         ];
     };
-    // The 4x5 source patterns are compressed to three content rows. This keeps
-    // the three horizontal bands and avoids a fourth visual row.
     let rows = if flag.rows[0] == flag.rows[1] {
         [flag.rows[0], flag.rows[2], flag.rows[3]]
     } else if flag.rows[2] == flag.rows[3] {
@@ -581,7 +740,7 @@ pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Lin
         [flag.rows[0], flag.rows[1], flag.rows[3]]
     };
     let pixel = |row: usize, column: usize| -> Color {
-        let source_column = column * 5 / FLAG_WIDTH as usize;
+        let source_column = column * 5 / MICRO_WIDTH as usize;
         let index = rows[row]
             .as_bytes()
             .get(source_column)
@@ -591,7 +750,7 @@ pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Lin
         Color::Rgb(r, g, b)
     };
     let top = Line::from(
-        (0..FLAG_WIDTH as usize)
+        (0..MICRO_WIDTH as usize)
             .map(|column| {
                 let upper = pixel(0, column);
                 let lower = pixel(1, column);
@@ -604,7 +763,7 @@ pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Lin
             .collect::<Vec<_>>(),
     );
     let bottom = Line::from(
-        (0..FLAG_WIDTH as usize)
+        (0..MICRO_WIDTH as usize)
             .map(|column| {
                 let upper = pixel(2, column);
                 Span::styled("▄", Style::default().fg(background).bg(upper))
@@ -612,6 +771,21 @@ pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Lin
             .collect::<Vec<_>>(),
     );
     [top, bottom]
+}
+
+pub(crate) fn lines(
+    style: FlagStyle,
+    code: Option<&str>,
+    muted: Color,
+    background: Color,
+) -> Vec<Line<'static>> {
+    match style {
+        FlagStyle::Iso => vec![iso_line(code, muted, FlagStyle::Iso.width())],
+        FlagStyle::Half => vec![half_line(code, muted)],
+        FlagStyle::Chips => vec![chips_line(code, muted)],
+        FlagStyle::Fractional => vec![fractional_line(code, muted)],
+        FlagStyle::Micro => micro_lines(code, muted, background).to_vec(),
+    }
 }
 
 #[cfg(test)]
@@ -626,10 +800,34 @@ mod tests {
         assert!(jp.rows.iter().all(|row| row.len() == 5));
         assert_eq!(ru.palette[0], (255, 255, 255));
         assert_eq!(jp.palette[1], (188, 0, 45));
-        let lines = lines(Some("RU"), Color::Gray, Color::Black);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].spans.len(), FLAG_WIDTH as usize);
-        assert_eq!(lines[1].spans.len(), FLAG_WIDTH as usize);
+        let rendered = lines(FlagStyle::Micro, Some("RU"), Color::Gray, Color::Black);
+        assert_eq!(rendered.len(), 2);
+        assert_eq!(rendered[0].spans.len(), MICRO_WIDTH as usize);
+        assert_eq!(rendered[1].spans.len(), MICRO_WIDTH as usize);
+        assert_eq!(
+            lines(FlagStyle::Iso, Some("RU"), Color::Gray, Color::Black)[0]
+                .spans
+                .len(),
+            1
+        );
+        assert_eq!(
+            lines(FlagStyle::Half, Some("UA"), Color::Gray, Color::Black)[0]
+                .spans
+                .len(),
+            4
+        );
+        assert_eq!(
+            lines(FlagStyle::Chips, Some("RU"), Color::Gray, Color::Black)[0]
+                .spans
+                .len(),
+            3
+        );
+        assert_eq!(
+            lines(FlagStyle::Fractional, Some("RU"), Color::Gray, Color::Black)[0]
+                .spans
+                .len(),
+            4
+        );
     }
 
     #[test]
@@ -639,7 +837,7 @@ mod tests {
         assert_eq!(country_code(None, "Amsterdam 01"), Some("NL"));
         assert_eq!(country_code(None, "Unknown node"), None);
         assert_eq!(strip_emoji_flag("🇷🇺 Москва"), "Москва");
-        let unknown = lines(None, Color::Gray, Color::Black);
+        let unknown = lines(FlagStyle::Micro, None, Color::Gray, Color::Black);
         assert!(
             unknown[0]
                 .spans

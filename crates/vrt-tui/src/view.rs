@@ -284,7 +284,7 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
     let [about, control] =
         Layout::horizontal([C::Min(1), C::Length(if wide { 19 } else { 15 })]).areas(summary);
     let [flag_area, about] =
-        Layout::horizontal([C::Length(flags::FLAG_WIDTH), C::Min(1)]).areas(about);
+        Layout::horizontal([C::Length(flags::width(app.flag_style)), C::Min(1)]).areas(about);
     let active = app.session.as_ref();
     let profile = active
         .map(|session| &session.profile)
@@ -296,7 +296,12 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
     let country = profile.and_then(|p| flags::country_code(p.country_hint.as_deref(), &p.name));
     frame.render_widget(
         Paragraph::new(profile.map_or_else(Vec::new, |_| {
-            flags::lines(country, c.muted, c.base.bg.unwrap_or(Color::Reset)).to_vec()
+            flags::lines(
+                app.flag_style,
+                country,
+                c.muted,
+                c.base.bg.unwrap_or(Color::Reset),
+            )
         })),
         flag_area,
     );
@@ -566,17 +571,22 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                 .map(|protocol| protocol.as_str())
                 .unwrap_or_else(|| t(Text::All));
             data.heading = vec![Line::from(format!(
-                " {} {}   {} {}   {} {}",
+                " {} {}   {} {}   {} {}{}",
                 t(Text::Search),
                 search_text(&app.profile_search),
                 t(Text::Protocol),
                 filter,
                 t(Text::Sort),
-                t(app.sort.title())
+                t(app.sort.title()),
+                if cfg!(feature = "terminal-preview") {
+                    format!("   Flags {}", app.flag_style.label())
+                } else {
+                    String::new()
+                }
             ))];
             data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
             data.widths = vec![
-                C::Length(flags::FLAG_WIDTH),
+                C::Length(flags::width(app.flag_style)),
                 C::Min(8),
                 C::Length(if compact { 10 } else { 14 }),
                 C::Length(if compact { 8 } else { 16 }),
@@ -650,21 +660,19 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                         };
                         data.rows.push(
                             Row::new(vec![
-                                Cell::from(ratatui::text::Text::from(
-                                    flags::lines(
-                                        country,
-                                        c.muted,
-                                        c.base.bg.unwrap_or(Color::Reset),
-                                    )
-                                    .to_vec(),
-                                )),
+                                Cell::from(ratatui::text::Text::from(flags::lines(
+                                    app.flag_style,
+                                    country,
+                                    c.muted,
+                                    c.base.bg.unwrap_or(Color::Reset),
+                                ))),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),
                                 Cell::from(latency),
                             ])
-                            .height(flags::FLAG_HEIGHT),
+                            .height(flags::row_height(app.flag_style)),
                         );
-                        data.row_heights.push(flags::FLAG_HEIGHT);
+                        data.row_heights.push(flags::row_height(app.flag_style));
                         data.row_targets
                             .as_mut()
                             .expect("profile targets")

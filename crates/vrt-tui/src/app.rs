@@ -24,7 +24,7 @@ use vrt_subscriptions::{
 use vrt_themes::{Palette, Theme};
 
 use crate::{
-    flags,
+    flags::{self, FlagStyle},
     i18n::{self, Text},
 };
 
@@ -274,6 +274,7 @@ pub struct App {
     pub theme: Theme,
     pub store: SubscriptionStore,
     pub profiles: Vec<ServerProfile>,
+    pub flag_style: FlagStyle,
     pub profile_filter: Option<Protocol>,
     pub profile_search: String,
     pub sort: Sort,
@@ -328,6 +329,7 @@ impl App {
             theme,
             store,
             profiles,
+            flag_style: FlagStyle::Iso,
             profile_filter: None,
             profile_search: String::new(),
             sort: Sort::Name,

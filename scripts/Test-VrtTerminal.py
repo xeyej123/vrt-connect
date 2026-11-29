@@ -165,7 +165,18 @@ def run_main(exe, idle_redraw):
             assert saw(transcript, 0, b"Velvet VPN", 2), "Velvet provider group missing"
             assert saw(transcript, 0, b"Quattro VPN", 2), "Quattro provider group missing"
             assert saw(transcript, 0, b"Manual profiles", 2), "manual group missing"
-            assert saw(transcript, 0, "▀".encode(), 2) or saw(transcript, 0, "▄".encode(), 2), "pixel flag missing"
+            for token, label in (
+                ("▀", "HALF"),
+                ("█", "CHIPS"),
+                ("▔", "FRACTIONAL"),
+                ("▀", "MICRO"),
+            ):
+                start = len(transcript)
+                send_keys(keyboard, "g")
+                time.sleep(0.2)
+                assert saw(transcript, start, token.encode(), 2), f"{label} flag glyph missing"
+            send_keys(keyboard, "g")
+            time.sleep(0.2)
             start = len(transcript)
             send_keys(keyboard, " ")
             time.sleep(0.2)
