@@ -11,6 +11,7 @@ cargo fmt --all             # format (required before commit)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace      # unit + integration tests
 .\scripts\Build-Installer.ps1  # Inno Setup 6.7+, output dist\installer\VRT-Connect-Setup-x64.exe
+.\scripts\Build-Portable.ps1   # portable ZIP from the same verified payload
 ```
 
 The installer source is `installer/VRT-Connect.iss`; `dist/` is generated and gitignored. The installer embeds the VRT icon in `vrt.exe` through `crates/vrt-cli/build.rs` and `vrt.rc`. Never run the setup or stop the VRT service during routine builds.
@@ -56,4 +57,4 @@ Privilege boundary: TUI and business logic run unprivileged. Privileged operatio
 
 ## Testing
 
-Fixtures for every supported import format live in `tests/fixtures/`. Malformed-input tests are mandatory for parsers. Network experiments that change system state require rollback capability and must be opt-in (`#[ignore]` tests run explicitly), never part of default `cargo test`.
+Fixtures for every supported import format live in `tests/fixtures/`. Malformed-input tests are mandatory for parsers. Network experiments that change system state require rollback capability and must be opt-in (`#[ignore]` tests run explicitly), never part of default `cargo test`. Installer, service, UAC and uninstall checks are manual and documented in `docs/INSTALL-TEST.md`; run them in a maintenance window or a VM, not during a live VPN session.

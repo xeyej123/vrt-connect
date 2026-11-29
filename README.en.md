@@ -10,14 +10,14 @@
 
 [Русский](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha.1-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.0--alpha.2-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#requirements)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#build-from-source)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
 
 > A lightweight, native Rust VPN client with terminal UI, system-wide TUN and per-application split tunneling.
 
-**Public alpha `v0.1.0-alpha.1`.** Windows 11 x64 only. Read [Alpha limitations](#alpha-limitations) before connecting.
+**Public alpha `v0.1.0-alpha.2`.** Windows 11 x64 only. Read [Alpha limitations](#alpha-limitations) before connecting.
 
 ---
 
@@ -74,7 +74,7 @@ The interface ships in English and Russian. All user-facing strings live in the 
 
 ### Windows installer
 
-The native Inno Setup installer places VRT Connect in `Program Files\VRT Connect`, registers the `VRTConnectTunnel` service, creates Start menu shortcuts and an optional desktop shortcut, supports English and Russian, and can launch the client after installation.
+The native Inno Setup installer places VRT Connect in `Program Files\VRT Connect`, registers the `VRTConnectTunnel` service, creates Start menu shortcuts and an optional common desktop shortcut, supports English and Russian, and can launch the client after installation. The common shortcut is also correct when UAC elevates another administrator: it is not tied to the elevating user's profile.
 
 The installer checks that VRT Connect is not running, asks before stopping an active tunnel, does not start the VPN automatically, and preserves `%LOCALAPPDATA%\VRTConnect` on upgrade and uninstall.
 
@@ -86,15 +86,23 @@ Build the installer with:
 
 Output: `dist\installer\VRT-Connect-Setup-x64.exe`. Inno Setup 6.7 or newer is required.
 
+The portable archive is built from the same payload:
+
+```powershell
+.\scripts\Build-Portable.ps1
+```
+
+Output: `dist\portable\vrt-0.1.0-alpha.2-windows-x64.zip` and `SHA256SUMS.txt`.
+
 The installer is not Authenticode-signed: UAC and SmartScreen may warn about an unknown publisher. Verify the SHA-256 before running it.
 
 ### Release archive
 
-1. Download `vrt-0.1.0-alpha.1-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).
+1. Download `vrt-0.1.0-alpha.2-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/xeyej123/vrt-connect/releases).
 2. Verify the archive:
 
    ```powershell
-   Get-FileHash .\vrt-0.1.0-alpha.1-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\vrt-0.1.0-alpha.2-windows-x64.zip -Algorithm SHA256
    ```
 
    The hash must match the value in `SHA256SUMS.txt`.
@@ -105,17 +113,23 @@ The installer is not Authenticode-signed: UAC and SmartScreen may warn about an 
 The archive layout is:
 
 ```text
-vrt-0.1.0-alpha.1-windows-x64\
+vrt-0.1.0-alpha.2-windows-x64\
   vrt.exe
   cores\
     sing-box\1.14.5\sing-box.exe
     xray\26.11.9\xray.exe
     xray\26.11.9\geoip.dat
     xray\26.11.9\geosite.dat
-  scripts\Install-VrtTunService.ps1
+  wintun\wintun.dll
+  assets\
+    vrt.ico  vrt-logo.png  ascii\vrt.txt
+  scripts\
+    Install-VrtTunService.ps1
+    Install-VrtFromSetup.ps1
+    Uninstall-VrtTunService.ps1
   docs\
   licenses\
-  README.md  README.en.md  CHANGELOG.md  SECURITY.md
+  README.md  README.en.md  CHANGELOG.md  SECURITY.md  AGENTS.md
   LICENSE  THIRD-PARTY-NOTICES.md
   SHA256SUMS.txt
 ```
@@ -254,6 +268,7 @@ The living roadmap and verification notes are in [docs/ROADMAP.md](docs/ROADMAP.
 - [Architecture and contributor rules](AGENTS.md)
 - [Design system](docs/DESIGN-SYSTEM.md)
 - [Roadmap and verification status](docs/ROADMAP.md)
+- [Installer test plan](docs/INSTALL-TEST.md)
 - [Offline TUN test procedure](docs/OFFLINE-TEST.md)
 - [Defender false-positive review](docs/DEFENDER-2026-11-27.md)
 - [Third-party components](THIRD-PARTY-NOTICES.md)

@@ -10,14 +10,14 @@
 
 **Русский** | [English](README.en.md)
 
-[![Версия](https://img.shields.io/badge/version-0.1.0--alpha.1-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
+[![Версия](https://img.shields.io/badge/version-0.1.0--alpha.2-52D8C5?style=flat-square&labelColor=070809)](CHANGELOG.md)
 [![Платформа](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#требования)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-52D8C5?style=flat-square&labelColor=070809)](#сборка-из-исходников)
 [![Лицензия](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
 
 > Лёгкий нативный VPN-клиент на Rust с терминальным интерфейсом, системным TUN и раздельным туннелированием приложений.
 
-**Публичная альфа `v0.1.0-alpha.1`.** Только Windows 11 x64. Перед подключением прочитайте раздел [Ограничения альфы](#ограничения-альфы).
+**Публичная альфа `v0.1.0-alpha.2`.** Только Windows 11 x64. Перед подключением прочитайте раздел [Ограничения альфы](#ограничения-альфы).
 
 ---
 
@@ -74,7 +74,7 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 
 ### Установщик Windows
 
-Нативный установщик Inno Setup ставит VRT Connect в `Program Files\VRT Connect`, регистрирует службу `VRTConnectTunnel`, создаёт ярлыки в меню «Пуск» и по выбору пользователя на рабочем столе, поддерживает русский и английский языки и запуск клиента после установки.
+Нативный установщик Inno Setup ставит VRT Connect в `Program Files\VRT Connect`, регистрирует службу `VRTConnectTunnel`, создаёт ярлыки в меню «Пуск» и по выбору пользователя общий ярлык на рабочем столе, поддерживает русский и английский языки и запуск клиента после установки. Общий ярлык корректен и при UAC с другим администратором: он не привязывается к профилю повысившего права пользователя.
 
 Установщик проверяет, что VRT Connect не запущен, предупреждает перед остановкой активного туннеля, не запускает VPN автоматически и сохраняет `%LOCALAPPDATA%\VRTConnect` при обновлении и удалении.
 
@@ -86,15 +86,23 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 
 Результат: `dist\installer\VRT-Connect-Setup-x64.exe`. Требуется Inno Setup 6.7 или новее.
 
+Переносимый архив собирается из того же payload:
+
+```powershell
+.\scripts\Build-Portable.ps1
+```
+
+Результат: `dist\portable\vrt-0.1.0-alpha.2-windows-x64.zip` и `SHA256SUMS.txt`.
+
 Установщик не подписан Authenticode: UAC и SmartScreen могут предупредить о неизвестном издателе. Проверяйте SHA-256 перед запуском.
 
 ### Релизный архив
 
-1. Скачайте `vrt-0.1.0-alpha.1-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).
+1. Скачайте `vrt-0.1.0-alpha.2-windows-x64.zip` и `SHA256SUMS.txt` со страницы [Releases](https://github.com/xeyej123/vrt-connect/releases).
 2. Проверьте архив:
 
    ```powershell
-   Get-FileHash .\vrt-0.1.0-alpha.1-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\vrt-0.1.0-alpha.2-windows-x64.zip -Algorithm SHA256
    ```
 
    Хеш должен совпасть со значением в `SHA256SUMS.txt`.
@@ -105,17 +113,23 @@ sing-box отдаёт метрики через Clash API, Xray — через s
 Состав архива:
 
 ```text
-vrt-0.1.0-alpha.1-windows-x64\
+vrt-0.1.0-alpha.2-windows-x64\
   vrt.exe
   cores\
     sing-box\1.14.5\sing-box.exe
     xray\26.11.9\xray.exe
     xray\26.11.9\geoip.dat
     xray\26.11.9\geosite.dat
-  scripts\Install-VrtTunService.ps1
+  wintun\wintun.dll
+  assets\
+    vrt.ico  vrt-logo.png  ascii\vrt.txt
+  scripts\
+    Install-VrtTunService.ps1
+    Install-VrtFromSetup.ps1
+    Uninstall-VrtTunService.ps1
   docs\
   licenses\
-  README.md  README.en.md  CHANGELOG.md  SECURITY.md
+  README.md  README.en.md  CHANGELOG.md  SECURITY.md  AGENTS.md
   LICENSE  THIRD-PARTY-NOTICES.md
   SHA256SUMS.txt
 ```
@@ -256,6 +270,7 @@ cargo build --release
 - [Архитектура и правила для контрибьюторов](AGENTS.md)
 - [Дизайн-система](docs/DESIGN-SYSTEM.md)
 - [План и состояние проверок](docs/ROADMAP.md)
+- [Сценарий проверки установки](docs/INSTALL-TEST.md)
 - [Процедура автономного теста TUN](docs/OFFLINE-TEST.md)
 - [Разбор ложных срабатываний Defender](docs/DEFENDER-2026-11-27.md)
 - [Сторонние компоненты](THIRD-PARTY-NOTICES.md)
