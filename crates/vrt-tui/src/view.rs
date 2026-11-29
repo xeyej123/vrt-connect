@@ -295,7 +295,9 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
         .unwrap_or_else(|| app.t(Text::Na).into());
     let country = profile.and_then(|p| flags::country_code(p.country_hint.as_deref(), &p.name));
     frame.render_widget(
-        Paragraph::new(profile.map_or_else(Vec::new, |_| flags::lines(country, c.muted).to_vec())),
+        Paragraph::new(profile.map_or_else(Vec::new, |_| {
+            flags::lines(country, c.muted, c.base.bg.unwrap_or(Color::Reset)).to_vec()
+        })),
         flag_area,
     );
     let protocol = profile
@@ -649,7 +651,12 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                         data.rows.push(
                             Row::new(vec![
                                 Cell::from(ratatui::text::Text::from(
-                                    flags::lines(country, c.muted).to_vec(),
+                                    flags::lines(
+                                        country,
+                                        c.muted,
+                                        c.base.bg.unwrap_or(Color::Reset),
+                                    )
+                                    .to_vec(),
                                 )),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),

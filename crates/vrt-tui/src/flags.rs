@@ -1,15 +1,16 @@
 //! Small, deterministic pixel flags for the terminal UI.
 //!
-//! Each flag is a 5x4 pixel bitmap rendered as two 5-cell terminal lines:
-//! `▀` for the upper pixel pair, `▄` for the lower pair and `█` when both
-//! pixels have the same colour. No images, fonts or network access are used.
+//! Source patterns are 5×4 colour grids. They are rendered as six terminal
+//! cells across two lines: three colour rows plus a half-row background gap.
+//! `▀` carries the upper pair, `▄` the lower colour and gap, and `█` equal
+//! pixels. No images, fonts or network access are used.
 
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
 
-pub const FLAG_WIDTH: u16 = 5;
+pub const FLAG_WIDTH: u16 = 6;
 pub const FLAG_HEIGHT: u16 = 2;
 
 type Rgb = (u8, u8, u8);
@@ -559,42 +560,58 @@ fn hint_code(name: &str) -> Option<&'static str> {
         .map(|(code, _)| *code)
 }
 
-/// Renders the flag as two 5-cell lines. Unknown countries use a neutral `?`.
-pub(crate) fn lines(code: Option<&str>, muted: Color) -> [Line<'static>; 2] {
+/// Renders the flag as two 6-cell lines. The top line contains two colour
+/// rows; the lower line contains the third colour row plus a half-row gap in
+/// the background colour, so adjacent flags do not merge. Unknown countries use
+/// a neutral `?`.
+pub(crate) fn lines(code: Option<&str>, muted: Color, background: Color) -> [Line<'static>; 2] {
     let Some(flag) = code.and_then(lookup) else {
         return [
-            Line::from(Span::styled("  ?  ", Style::default().fg(muted))),
-            Line::from("     "),
+            Line::from(Span::styled("  ?   ", Style::default().fg(muted))),
+            Line::from("      "),
         ];
     };
+    // The 4x5 source patterns are compressed to three content rows. This keeps
+    // the three horizontal bands and avoids a fourth visual row.
+    let rows = if flag.rows[0] == flag.rows[1] {
+        [flag.rows[0], flag.rows[2], flag.rows[3]]
+    } else if flag.rows[2] == flag.rows[3] {
+        [flag.rows[0], flag.rows[1], flag.rows[2]]
+    } else {
+        [flag.rows[0], flag.rows[1], flag.rows[3]]
+    };
     let pixel = |row: usize, column: usize| -> Color {
-        let index = flag.rows[row]
+        let source_column = column * 5 / FLAG_WIDTH as usize;
+        let index = rows[row]
             .as_bytes()
-            .get(column)
+            .get(source_column)
             .and_then(|value| value.checked_sub(b'0'))
             .unwrap_or(0) as usize;
         let (r, g, b) = flag.palette.get(index).copied().unwrap_or((80, 80, 80));
         Color::Rgb(r, g, b)
     };
-    let line = |line: usize| -> Line<'static> {
-        let top_row = line * 2;
-        let bottom_row = top_row + 1;
-        let spans = (0..FLAG_WIDTH as usize)
+    let top = Line::from(
+        (0..FLAG_WIDTH as usize)
             .map(|column| {
-                let top = pixel(top_row, column);
-                let bottom = pixel(bottom_row, column);
-                if top == bottom {
-                    Span::styled("█", Style::default().fg(top))
-                } else if line == 0 {
-                    Span::styled("▀", Style::default().fg(top).bg(bottom))
+                let upper = pixel(0, column);
+                let lower = pixel(1, column);
+                if upper == lower {
+                    Span::styled("█", Style::default().fg(upper))
                 } else {
-                    Span::styled("▄", Style::default().fg(bottom).bg(top))
+                    Span::styled("▀", Style::default().fg(upper).bg(lower))
                 }
             })
-            .collect::<Vec<_>>();
-        Line::from(spans)
-    };
-    [line(0), line(1)]
+            .collect::<Vec<_>>(),
+    );
+    let bottom = Line::from(
+        (0..FLAG_WIDTH as usize)
+            .map(|column| {
+                let upper = pixel(2, column);
+                Span::styled("▄", Style::default().fg(background).bg(upper))
+            })
+            .collect::<Vec<_>>(),
+    );
+    [top, bottom]
 }
 
 #[cfg(test)]
@@ -609,10 +626,10 @@ mod tests {
         assert!(jp.rows.iter().all(|row| row.len() == 5));
         assert_eq!(ru.palette[0], (255, 255, 255));
         assert_eq!(jp.palette[1], (188, 0, 45));
-        let lines = lines(Some("RU"), Color::Gray);
+        let lines = lines(Some("RU"), Color::Gray, Color::Black);
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].spans.len(), 5);
-        assert_eq!(lines[1].spans.len(), 5);
+        assert_eq!(lines[0].spans.len(), FLAG_WIDTH as usize);
+        assert_eq!(lines[1].spans.len(), FLAG_WIDTH as usize);
     }
 
     #[test]
@@ -622,7 +639,7 @@ mod tests {
         assert_eq!(country_code(None, "Amsterdam 01"), Some("NL"));
         assert_eq!(country_code(None, "Unknown node"), None);
         assert_eq!(strip_emoji_flag("🇷🇺 Москва"), "Москва");
-        let unknown = lines(None, Color::Gray);
+        let unknown = lines(None, Color::Gray, Color::Black);
         assert!(
             unknown[0]
                 .spans

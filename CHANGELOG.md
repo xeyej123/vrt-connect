@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Local Rust/Ratatui pixel flags for ISO 3166-1 alpha-2 countries: 5×4 RGB bitmaps rendered with `▀`, `▄` and `█`, uniform size, real country colours and a neutral marker for unknown countries. No images, emoji fonts, network or graphics libraries.
+- Local Rust/Ratatui pixel flags for ISO 3166-1 alpha-2 countries: six-cell, two-line presentation from local 5×4 patterns, real country colours and a neutral marker for unknown countries. Three colour rows plus a half-row background gap keep flags at roughly 2:1 and separate adjacent rows. No images, emoji fonts, network or graphics libraries.
 - Country resolution from `country_hint`, flag emoji and server names; flag emoji is removed from displayed names.
 - Collapsible subscription/provider groups keyed by the stable subscription id, with user titles, server counts, expanded markers and an active-server marker that remains visible when collapsed.
 - Space and mouse toggling, persistent collapsed state in settings, and `N` subscription rename with a separate custom title that survives updates.
