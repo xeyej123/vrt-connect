@@ -7,7 +7,7 @@ use crossterm::{
 };
 use ratatui::{
     style::{Color, Style},
-    text::Line,
+    text::{Line, Span},
 };
 use std::{
     collections::HashMap,
@@ -84,7 +84,33 @@ pub(crate) fn strip_emoji_flag(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(crate) fn line(style: FlagStyle, code: Option<&str>, muted: Color) -> Line<'static> {
+pub(crate) fn line(
+    style: FlagStyle,
+    code: Option<&str>,
+    muted: Color,
+    color_cells: bool,
+) -> Line<'static> {
+    if style == FlagStyle::Image
+        && color_cells
+        && let Some(country) = code.and_then(country::by_code)
+    {
+        let start = country.index * RECORD;
+        let (palette, pixels) = ATLAS[start..start + RECORD].split_at(PALETTE * 3);
+        let sample = |x: usize, y: usize| {
+            let color = usize::from(pixels[y * ART_WIDTH + x]) * 3;
+            palette
+                .get(color..color + 3)
+                .map_or(Color::Reset, |rgb| Color::Rgb(rgb[0], rgb[1], rgb[2]))
+        };
+        let mut spans: Vec<_> = (0..4)
+            .map(|column| {
+                let x = column * 12 + 6;
+                Span::styled("▀", Style::new().fg(sample(x, 12)).bg(sample(x, 23)))
+            })
+            .collect();
+        spans.push(Span::raw(" "));
+        return Line::from(spans);
+    }
     if style == FlagStyle::Image && code.is_some() {
         Line::default()
     } else {
@@ -263,7 +289,7 @@ mod tests {
         assert!(
             FlagStyle::ALL
                 .iter()
-                .all(|style| line(*style, None, Color::Gray).width() == 5)
+                .all(|style| line(*style, None, Color::Gray, false).width() == 5)
         );
         assert_eq!(strip_emoji_flag("🇹🇿 Tanzania 12 👩🏽‍💻"), "Tanzania 12 👩🏽‍💻");
     }

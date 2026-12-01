@@ -38,6 +38,10 @@ translations! {
     CoreRejected => ("The core rejected these settings or this profile.", "Ядро отклонило настройки или профиль."),
     RequiresTun => ("Application rules require TUN mode.", "Для правил приложений нужен режим TUN."),
     #[cfg(target_os = "linux")]
+    TunLinuxServiceMissing => ("The Linux VRT service is stopped. Start vrt-tunnel.service.", "Служба VRT остановлена. Запустите vrt-tunnel.service."),
+    #[cfg(target_os = "linux")]
+    TunLinuxServiceAccess => ("VRT service access requires the vrtvpn group and a new login.", "Для доступа к службе нужна группа vrtvpn и повторный вход в систему."),
+    #[cfg(target_os = "linux")]
     TunLinuxFailed => ("Linux TUN could not start. Check access and the VRT service journal.", "Linux TUN не запущен. Проверьте доступ и журнал службы VRT."),
     #[cfg(target_os = "linux")]
     TunLinuxSettings => ("Linux TUN requires sing-box, IPv6 and no application or scoped rules.", "Linux TUN требует sing-box, IPv6 и отключённых правил приложений и адресов."),

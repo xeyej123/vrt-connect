@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VRT Connect
+Comment=Manage VPN connections and subscriptions
+Comment[ru]=VPN-подключения и подписки
+Exec=xdg-terminal-exec --app-id=vrt-connect -- /usr/bin/vrt
+TryExec=xdg-terminal-exec
+Icon=vrt-connect
+Terminal=false
+Categories=Network;

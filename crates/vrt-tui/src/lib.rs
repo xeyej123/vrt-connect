@@ -71,6 +71,15 @@ async fn run_screen(
             #[cfg(not(any(windows, target_os = "linux")))]
             let cell = None;
             app.image_flags = cell.is_some();
+            #[cfg(target_os = "linux")]
+            {
+                app.color_flags = cell.is_none()
+                    && std::env::var("VRT_SIXEL").as_deref() != Ok("0")
+                    && (matches!(
+                        std::env::var("COLORTERM").as_deref(),
+                        Ok("truecolor" | "24bit")
+                    ) || std::env::var("TERM").as_deref() == Ok("xterm-kitty"));
+            }
             let mut pictures = flags::Pictures::default();
             pictures.set_cell(cell);
             interact(&mut screen, app, input, tick, pictures).await

@@ -323,11 +323,12 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
     let flag_style = app.rendered_flag_style();
     frame.render_widget(
         Paragraph::new(profile.map_or_else(Vec::new, |_| {
-            vec![flags::line(flag_style, country, c.muted)]
+            vec![flags::line(flag_style, country, c.muted, app.color_flags)]
         })),
         flag_area,
     );
-    if flag_style == flags::FlagStyle::Image
+    if app.image_flags
+        && flag_style == flags::FlagStyle::Image
         && flag_area.width == flags::COLUMN
         && !flag_area.is_empty()
         && let Some(code) = country
@@ -741,7 +742,12 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         };
                         data.rows.push(
                             Row::new(vec![
-                                Cell::from(flags::line(flag_style, country, c.muted)),
+                                Cell::from(flags::line(
+                                    flag_style,
+                                    country,
+                                    c.muted,
+                                    app.color_flags,
+                                )),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),
                                 Cell::from(latency),
@@ -751,7 +757,9 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         );
                         data.row_targets.as_mut().expect("profile targets").push((
                             Target::Row(row),
-                            country.filter(|_| flag_style == flags::FlagStyle::Image),
+                            country.filter(|_| {
+                                app.image_flags && flag_style == flags::FlagStyle::Image
+                            }),
                         ));
                     }
                 }

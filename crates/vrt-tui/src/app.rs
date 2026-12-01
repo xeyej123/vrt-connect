@@ -281,6 +281,7 @@ pub struct App {
     pub profiles: Vec<ServerProfile>,
     pub flag_style: FlagStyle,
     pub(crate) image_flags: bool,
+    pub(crate) color_flags: bool,
     pub profile_filter: Option<Protocol>,
     pub profile_search: String,
     pub(crate) split_domains: bool,
@@ -342,6 +343,7 @@ impl App {
             profiles,
             flag_style,
             image_flags: false,
+            color_flags: false,
             profile_filter: None,
             profile_search: String::new(),
             split_domains: false,
@@ -515,7 +517,7 @@ impl App {
     }
 
     pub(crate) fn rendered_flag_style(&self) -> FlagStyle {
-        if self.flag_style == FlagStyle::Image && !self.image_flags {
+        if self.flag_style == FlagStyle::Image && !self.image_flags && !self.color_flags {
             FlagStyle::Iso
         } else {
             self.flag_style
@@ -1137,6 +1139,8 @@ fn tun_error(error: &io::Error) -> Text {
 fn tun_error(error: &io::Error) -> Text {
     match error.kind() {
         io::ErrorKind::Unsupported => Text::TunLinuxSettings,
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Text::TunLinuxServiceMissing,
+        io::ErrorKind::PermissionDenied => Text::TunLinuxServiceAccess,
         _ => Text::TunLinuxFailed,
     }
 }
