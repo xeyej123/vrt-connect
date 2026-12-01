@@ -40,4 +40,6 @@
 | Состояние, счётчики, графики, внешние адреса | PARTIAL | Общий TUI и реальные счётчики, CLI проверки адресов; поле внешнего IP в Dashboard открыто |
 | Права доступа, Unix IPC, watchdog, восстановление | PARTIAL | Гибель ядра/клиента и имитация cgroup проверены. Боевой systemd и DNS rollback открыты |
 | Windows WFP/Wintun, installer, launcher | PLATFORM SPECIFIC | Файлы Windows перенесены в снимок; MSVC-сборка BLOCKED |
-| Arch-пакет, portable, XDG | PARTIAL | Проверяется локальная сборка пакета; DEB/RPM и тест перехода между релизами открыты |
+| Arch-пакет, portable, XDG | IMPLEMENTED | makepkg, обновление alpha.1 → alpha.7 и удаление в тестовом корне; сохранение XDG и portable smoke |
+| DEB Debian 13, RPM Fedora 43 | PARTIAL | Установка, переустановка, удаление и TUN в chroot/network namespace; отдельные загрузки в VM открыты |
+| Ubuntu, Mint, RHEL, openSUSE | BLOCKED | Отдельных прогонов не было; общий ELF требует GLIBC_2.39 |
