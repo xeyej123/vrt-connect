@@ -1,0 +1,54 @@
+ M CHANGELOG.md
+ M Cargo.lock
+ M Cargo.toml
+ M THIRD-PARTY-NOTICES.md
+ M crates/vrt-cli/Cargo.toml
+ M crates/vrt-cli/src/main.rs
+ M crates/vrt-cli/tests/wintun.rs
+ M crates/vrt-cli/vrt.rc
+ M crates/vrt-config/Cargo.toml
+ M crates/vrt-config/src/lib.rs
+ M crates/vrt-config/src/settings.rs
+ M crates/vrt-core/src/backend.rs
+ M crates/vrt-core/src/config_gen.rs
+ M crates/vrt-core/src/tun.rs
+ M crates/vrt-core/tests/lifecycle.rs
+ M crates/vrt-network-windows/src/lib.rs
+ M crates/vrt-network-windows/src/service.rs
+ M crates/vrt-protocols/src/lib.rs
+ M crates/vrt-subscriptions/src/clash.rs
+ M crates/vrt-subscriptions/src/detect.rs
+ M crates/vrt-subscriptions/src/singbox_json.rs
+ M crates/vrt-subscriptions/src/xray_json.rs
+ M crates/vrt-tui/Cargo.toml
+ M crates/vrt-tui/examples/terminal-preview.rs
+ M crates/vrt-tui/src/app.rs
+ M crates/vrt-tui/src/flags.rs
+ M crates/vrt-tui/src/i18n.rs
+ M crates/vrt-tui/src/input.rs
+ M crates/vrt-tui/src/lib.rs
+ M crates/vrt-tui/src/preview.rs
+ M crates/vrt-tui/src/terminal.rs
+ M crates/vrt-tui/src/view.rs
+ M docs/INSTALL-TEST.md
+ M installer/VRT-Connect.iss
+ M scripts/Build-Installer.ps1
+ M scripts/Install-VrtFromSetup.ps1
+ M scripts/Test-VrtTerminal.py
+?? assets/country-flags.bin
+?? assets/routing/geoip-ru.json
+?? assets/routing/geosite-category-ru.json
+?? crates/vrt-cli/src/window.rs
+?? crates/vrt-network-windows/src/console.rs
+?? crates/vrt-protocols/src/countries.tsv
+?? crates/vrt-protocols/src/country.rs
+?? crates/vrt-tui/build.rs
+?? crates/vrt-tui/preview.rc
+?? docs/COUNTRY-FLAGS.md
+?? docs/SPLIT-DOMAINS.md
+?? docs/UPDATE-ALPHA7.md
+?? licenses/third-party/cldr-LICENSE.txt
+?? licenses/third-party/flag-icons-LICENSE.txt
+?? scripts/Generate-CountryFlags.py
+?? scripts/Generate-RussianRuleSets.py
+?? scripts/Set-VrtClassicShortcuts.ps1

@@ -66,7 +66,9 @@ async fn run_screen(
         Ok(()) => {
             #[cfg(windows)]
             let cell = vrt_network_windows::console::sixel_cell_size();
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            let cell = linux_sixel_cell();
+            #[cfg(not(any(windows, target_os = "linux")))]
             let cell = None;
             app.image_flags = cell.is_some();
             let mut pictures = flags::Pictures::default();
@@ -83,6 +85,23 @@ async fn run_screen(
     );
     let restored = ratatui::try_restore();
     result.and(mouse).and(restored)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_sixel_cell() -> Option<(u16, u16)> {
+    let terminal = std::env::var("TERM").unwrap_or_default();
+    let supported = match std::env::var("VRT_SIXEL").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => terminal.ends_with("-sixel") || terminal == "mlterm",
+    };
+    if !supported {
+        return None;
+    }
+    let geometry = crossterm::terminal::window_size().ok()?;
+    let width = geometry.width.checked_div(geometry.columns)?;
+    let height = geometry.height.checked_div(geometry.rows)?;
+    ((4..=64).contains(&width) && (6..=128).contains(&height)).then_some((width, height))
 }
 
 type Click = Option<(u16, u16, Instant)>;
