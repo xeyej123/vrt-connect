@@ -70,18 +70,23 @@ async fn run_screen(
             let cell = linux_sixel_cell();
             #[cfg(not(any(windows, target_os = "linux")))]
             let cell = None;
-            app.image_flags = cell.is_some();
+            let kitty = cfg!(target_os = "linux")
+                && std::env::var("TERM").as_deref() == Ok("xterm-kitty")
+                && std::env::var("VRT_SIXEL").as_deref() != Ok("0");
+            app.image_flags = cell.is_some() || kitty;
             #[cfg(target_os = "linux")]
             {
-                app.color_flags = cell.is_none()
+                app.color_flags = !app.image_flags
                     && std::env::var("VRT_SIXEL").as_deref() != Ok("0")
-                    && (matches!(
+                    && matches!(
                         std::env::var("COLORTERM").as_deref(),
                         Ok("truecolor" | "24bit")
-                    ) || std::env::var("TERM").as_deref() == Ok("xterm-kitty"));
+                    );
             }
             let mut pictures = flags::Pictures::default();
             pictures.set_cell(cell);
+            #[cfg(target_os = "linux")]
+            pictures.set_kitty(kitty);
             interact(&mut screen, app, input, tick, pictures).await
         }
         Err(error) => Err(error),

@@ -1,4 +1,4 @@
-//! Country artwork rendered as inline Sixel rasters. Hosts without graphics use ISO labels.
+//! Country artwork rendered as terminal images, with text fallback.
 
 use crossterm::{
     cursor::MoveTo,
@@ -132,6 +132,8 @@ pub(crate) struct Placement {
 #[derive(Default)]
 pub(crate) struct Pictures {
     cell: Option<(u16, u16)>,
+    #[cfg(target_os = "linux")]
+    kitty: bool,
     previous: Vec<Placement>,
     cache: HashMap<&'static str, String>,
 }
@@ -139,6 +141,14 @@ pub(crate) struct Pictures {
 impl Pictures {
     pub(crate) fn has_visible(&self) -> bool {
         !self.previous.is_empty()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_kitty(&mut self, enabled: bool) {
+        if self.kitty != enabled {
+            self.kitty = enabled;
+            self.cache.clear();
+        }
     }
 
     pub(crate) fn set_cell(&mut self, cell: Option<(u16, u16)>) {
@@ -158,6 +168,13 @@ impl Pictures {
         if rebuilt {
             self.previous.clear();
             return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if self.kitty {
+            for old in self.previous.iter().filter(|old| !next.contains(old)) {
+                write!(out, "\x1b_Ga=d,d=I,i={},q=2;\x1b\\", old.kitty_id())?;
+            }
+            return out.flush();
         }
         let mut obsolete = self
             .previous
@@ -181,6 +198,24 @@ impl Pictures {
 
     pub(crate) fn paint(&mut self, next: &[Placement], out: &mut impl Write) -> io::Result<()> {
         let mut wrote = false;
+        #[cfg(target_os = "linux")]
+        if self.kitty {
+            for flag in next.iter().filter(|flag| !self.previous.contains(flag)) {
+                let data = self.cache.entry(flag.code).or_insert_with(|| {
+                    kitty_pixels(country::by_code(flag.code).expect("known country").index)
+                });
+                queue!(out, MoveTo(flag.x, flag.y))?;
+                write!(
+                    out,
+                    "\x1b_Ga=T,f=32,t=d,s=24,v=18,c=4,r=1,C=1,q=2,i={};{data}\x1b\\",
+                    flag.kitty_id()
+                )?;
+                wrote = true;
+            }
+            self.previous.clear();
+            self.previous.extend_from_slice(next);
+            return if wrote { out.flush() } else { Ok(()) };
+        }
         if let Some((width, height)) = self.cell {
             for flag in next.iter().filter(|flag| !self.previous.contains(flag)) {
                 let data = self.cache.entry(flag.code).or_insert_with(|| {
@@ -199,6 +234,35 @@ impl Pictures {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+impl Placement {
+    fn kitty_id(self) -> u32 {
+        // IDs only need to be unique per cell in the dedicated alternate screen.
+        (u32::from(self.y) << 16) | (u32::from(self.x) + 1)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn kitty_pixels(index: usize) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (palette, pixels) = ATLAS[index * RECORD..(index + 1) * RECORD].split_at(PALETTE * 3);
+    let mut rgba = Vec::with_capacity(24 * 18 * 4);
+    // One terminal row needs at most a small raster. This payload fits in one
+    // Kitty transmission (the protocol's base64 chunk limit is 4096 bytes).
+    for y in (0..ART_HEIGHT).step_by(2) {
+        for x in (0..ART_WIDTH).step_by(2) {
+            let color = usize::from(pixels[y * ART_WIDTH + x]) * 3;
+            if let Some(rgb) = palette.get(color..color + 3) {
+                rgba.extend_from_slice(rgb);
+                rgba.push(255);
+            } else {
+                rgba.extend_from_slice(&[0; 4]);
+            }
+        }
+    }
+    STANDARD.encode(rgba)
 }
 
 fn encode(index: usize, cell_width: u16, cell_height: u16) -> String {
