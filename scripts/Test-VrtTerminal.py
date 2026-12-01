@@ -97,7 +97,43 @@ def saw(transcript, start, token, seconds):
     return False
 
 
-def run_main(exe, idle_redraw):
+def check_gallery(console, keyboard, transcript, process):
+    assert saw(transcript, 0, b"Quattro VPN (590)", 5), "590-profile group missing"
+    assert resize_pty(console, Coord(120, 40)) == 0
+    assert saw(transcript, 0, "Танзания".encode(), 5), "country sample missing"
+    has_images = saw(transcript, 0, b"\x1bP0;1q", 0.3)
+    if not has_images:
+        assert saw(transcript, 0, b"IMAGE/ISO", 3), "ISO fallback missing"
+    start = len(transcript)
+    send_keys(keyboard, "g")
+    # A differential frame can retain the leading I from IMAGE.
+    assert saw(transcript, start, b"SO ", 3), "ISO style missing"
+    start = len(transcript)
+    send_keys(keyboard, "g")
+    assert saw(transcript, start, b"MAGE", 3), "image preference missing"
+    if has_images:
+        assert saw(transcript, start, b"\x1bP0;1q", 3), "images did not reappear"
+    for _ in range(7):
+        start = len(transcript)
+        send_keys(keyboard, "t")
+        assert saw(transcript, start, b"Quattro VPN", 3), "theme did not redraw profiles"
+    start = len(transcript)
+    send_keys(keyboard, "l")
+    assert resize_pty(console, Coord(121, 40)) == 0
+    assert saw(transcript, start, "Профили".encode(), 5), "Russian page title missing after resize"
+    for width, height in ((40, 15), (60, 20), (160, 40), (80, 24), (240, 60), (120, 40)):
+        assert resize_pty(console, Coord(width, height)) == 0
+        time.sleep(0.10)
+    start, at = len(transcript), time.perf_counter()
+    keyboard.write(b"\x1b[35;79;0;1;256;1_\x1b[35;79;0;0;256;1_")  # End
+    assert saw(transcript, start, b"038 ", 3), "scroll did not reach the last profile"
+    print(f"629-profile gallery reached its final row in {(time.perf_counter() - at) * 1000:.1f} ms")
+    working = Memory(cb=c.sizeof(Memory))
+    require(memory(process, c.byref(working), working.cb))
+    print(f"Gallery preview working set: {working.working / (1024 ** 2):.1f} MiB")
+
+
+def run_main(exe, idle_redraw, gallery=False, full_preview=False):
     child_input, input_pipe = pipe()
     output_pipe, child_output = pipe()
     console = handle()
@@ -125,6 +161,10 @@ def run_main(exe, idle_redraw):
             require(update(attributes, 0, 0x00020016, console, c.sizeof(handle), None, None))
             startup = Startup(cb=c.sizeof(Startup), attributes=c.cast(attributes, pointer))
             args = c.create_unicode_buffer(f'"{exe}"' + (" --idle-redraw" if idle_redraw else ""))
+            if gallery:
+                args = c.create_unicode_buffer(args.value + " --flag-gallery")
+            if full_preview:
+                args = c.create_unicode_buffer(args.value + " --full-preview")
             # A runner with redirected stdio can leak those standard handles
             # into CreateProcess even though the child belongs to our ConPTY.
             # Clear only this script's handle slots while creating the child.
@@ -140,6 +180,20 @@ def run_main(exe, idle_redraw):
             delete(attributes)
         close(proc.thread)
         with os.fdopen(msvcrt.open_osfhandle(input_pipe.value, os.O_BINARY), "wb", buffering=0) as keyboard:
+            if gallery or full_preview:
+                if full_preview:
+                    assert saw(transcript, 0, b"Dashboard", 5), "full preview must start on Dashboard"
+                    assert saw(transcript, 0, b"v0.1.0-alpha.7", 3), "visible alpha.7 version missing"
+                    send_keys(keyboard, "2")
+                check_gallery(console, keyboard, transcript, proc.process)
+                send_keys(keyboard, "q")
+                assert wait(proc.process, 5000) == 0, "gallery did not exit"
+                result = w.DWORD()
+                require(exit_code(proc.process, c.byref(result)))
+                assert result.value == 0
+                assert "\ufffd" not in transcript.decode("utf-8", errors="strict")
+                print("ConPTY gallery passed: style toggle, seven palettes, resize, scrolling and valid UTF-8")
+                return
             deadline = time.monotonic() + 10
             while b"Dashboard" not in transcript and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -165,16 +219,10 @@ def run_main(exe, idle_redraw):
             assert saw(transcript, 0, b"Velvet VPN", 2), "Velvet provider group missing"
             assert saw(transcript, 0, b"Quattro VPN", 2), "Quattro provider group missing"
             assert saw(transcript, 0, b"Manual profiles", 2), "manual group missing"
-            assert saw(transcript, 0, "▀".encode(), 2), "HALF flag glyph missing"
-            for token, label in (
-                ("█", "CHIPS"),
-                ("▔", "FRACTIONAL"),
-                ("▀", "MICRO"),
-            ):
-                start = len(transcript)
-                send_keys(keyboard, "g")
-                time.sleep(0.2)
-                assert saw(transcript, start, token.encode(), 2), f"{label} flag glyph missing"
+            assert saw(transcript, 0, b"IMAGE", 2), "image preference missing"
+            start = len(transcript)
+            send_keys(keyboard, "g")
+            assert saw(transcript, start, b"SO ", 2), "ISO style missing"
             send_keys(keyboard, "g")
             time.sleep(0.2)
             start = len(transcript)
@@ -246,8 +294,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preview", type=Path)
     parser.add_argument("--idle-redraw", action="store_true", help="render every idle tick for the CPU comparison")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--flag-gallery", action="store_true", help="test the 629-profile gallery")
+    modes.add_argument("--full-preview", action="store_true", help="start on Dashboard and test the 629-profile fixture")
     options = parser.parse_args()
     preview = options.preview.resolve(strict=True)
     if preview.name.lower() != "terminal-preview.exe":
         parser.error("use the isolated terminal-preview.exe example")
-    run_main(preview, options.idle_redraw)
+    run_main(preview, options.idle_redraw, options.flag_gallery, options.full_preview)

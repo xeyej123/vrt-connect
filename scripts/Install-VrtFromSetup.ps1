@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory)] [string] $AppDir,
     [ValidateSet('Install', 'Verify', 'Rollback', 'CheckIdle')] [string] $Action = 'Install',
+    [string] $ExpectedVersion,
     [string] $ResultFile
 )
 
@@ -83,6 +84,15 @@ try {
         Add-Content -LiteralPath $log -Value 'Previous service state restored.' -Encoding UTF8
         exit 0
     }
+    if ([string]::IsNullOrWhiteSpace($ExpectedVersion)) {
+        throw 'Setup did not supply the expected release version.'
+    }
+    function Assert-ClientVersion([string] $Path) {
+        $actual = (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion
+        if ($actual -ne $ExpectedVersion) {
+            throw "Client version mismatch in $([IO.Path]::GetFileName($Path)): expected $ExpectedVersion, got '$actual'."
+        }
+    }
     $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'vrt-setup-hashes.txt')
     function Find-PayloadHash([string] $RelativePath) {
         $rows = @($manifest | Where-Object { $_ -match ('^[a-fA-F0-9]{64}  ' + [regex]::Escape($RelativePath) + '$') })
@@ -96,6 +106,7 @@ try {
             (Get-VrtSha256 (Join-Path $AppDir 'cores\sing-box\1.14.5\sing-box.exe')) -ne $coreHash) {
             throw 'Setup did not replace the client or its core with the expected files.'
         }
+        Assert-ClientVersion (Join-Path $AppDir 'vrt.exe')
         $running = Get-VrtService
         $serviceDir = Join-Path $script:VrtProgramFiles 'VRT Connect Service'
         if (!$running -or $running.State -ne 'Running' -or
@@ -111,9 +122,7 @@ try {
     if ((Get-VrtSha256 $binary) -ne $vrtHash -or (Get-VrtSha256 $singBox) -ne $coreHash) {
         throw 'The installed client or sing-box differs from the setup payload. Close the program holding the file and retry.'
     }
-    if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne '0.1.0-alpha.6') {
-        throw 'The installed client is not the alpha.6 executable expected by this installer.'
-    }
+    Assert-ClientVersion $binary
     $service = Get-VrtService
     $snapshot = [IO.Path]::ChangeExtension($log, '.recovery')
     $null = New-Item -ItemType Directory -Path $snapshot

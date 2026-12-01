@@ -2,6 +2,8 @@
 //! modified here. Privileged mutations belong to the service (stage 5+).
 
 pub mod adapters;
+#[cfg(windows)]
+pub mod console;
 pub mod dns;
 #[cfg(windows)]
 pub mod job;

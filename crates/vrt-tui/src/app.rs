@@ -210,6 +210,7 @@ pub fn action_name(action: RouteAction) -> &'static str {
 
 pub enum InputKind {
     Search(Page),
+    DomainRule(Option<usize>),
     Subscription,
     Rename(String),
     Setting(Setting),
@@ -217,6 +218,7 @@ pub enum InputKind {
 pub enum Confirm {
     RemoveSubscription(String),
     RemoveRule(usize),
+    RemoveDomainRule(usize),
     Quit,
 }
 pub enum Dialog {
@@ -278,8 +280,10 @@ pub struct App {
     pub store: SubscriptionStore,
     pub profiles: Vec<ServerProfile>,
     pub flag_style: FlagStyle,
+    pub(crate) image_flags: bool,
     pub profile_filter: Option<Protocol>,
     pub profile_search: String,
+    pub(crate) split_domains: bool,
     pub sort: Sort,
     pub latencies: HashMap<String, u64>,
     pub log_search: String,
@@ -324,7 +328,7 @@ impl App {
         let loaded = vrt_themes::load_theme(&settings.theme, Some(&storage.themes_dir()));
         let invalid = loaded.is_err();
         let theme = loaded.unwrap_or_else(|_| themes[0].clone());
-        let flag_style = FlagStyle::from_str(&settings.flag_style).unwrap_or(FlagStyle::Half);
+        let flag_style = FlagStyle::from_str(&settings.flag_style).unwrap_or(FlagStyle::Image);
         let profiles = store.all_servers();
         let mut app = Self {
             page: Page::Dashboard,
@@ -334,8 +338,10 @@ impl App {
             store,
             profiles,
             flag_style,
+            image_flags: false,
             profile_filter: None,
             profile_search: String::new(),
+            split_domains: false,
             sort: Sort::Name,
             latencies: HashMap::new(),
             log_search: String::new(),
@@ -502,6 +508,18 @@ impl App {
 
     pub fn profile_rows(&self) -> Vec<ProfileRow> {
         let groups = self.profile_groups();
+        Self::rows_for_groups(&groups)
+    }
+
+    pub(crate) fn rendered_flag_style(&self) -> FlagStyle {
+        if self.flag_style == FlagStyle::Image && !self.image_flags {
+            FlagStyle::Iso
+        } else {
+            self.flag_style
+        }
+    }
+
+    pub(crate) fn rows_for_groups(groups: &[ProfileGroup]) -> Vec<ProfileRow> {
         let mut rows = Vec::new();
         for (group_index, group) in groups.iter().enumerate() {
             rows.push(ProfileRow::Group(group_index));
@@ -592,6 +610,7 @@ impl App {
             Page::Dashboard => 0,
             Page::Profiles => self.profile_rows().len(),
             Page::Subscriptions => self.store.list().len(),
+            Page::Split if self.split_domains => self.settings.domain_routing.exceptions.len(),
             Page::Split => self.settings.split_rules.len(),
             Page::Connections => self.connections.as_ref().map_or(0, Vec::len),
             Page::Logs => self.log_rows().len(),
@@ -733,6 +752,7 @@ impl App {
             let (core, metrics) = result.map_err(|error| match error {
                 BackendError::CoreMissing(_) => Text::CoreMissing,
                 BackendError::Gen(vrt_core::GenError::SplitRequiresTun) => Text::RequiresTun,
+                BackendError::Gen(vrt_core::GenError::DomainRules) => Text::InvalidDomain,
                 BackendError::Validation { .. } | BackendError::Gen(_) => Text::CoreRejected,
                 BackendError::InsecureProfile => Text::Insecure,
                 BackendError::Io(error) if tun => tun_error(&error),
@@ -1082,6 +1102,9 @@ fn tun_error(error: &io::Error) -> Text {
     }
     if message.starts_with("sing-box.exe is missing") {
         return Text::ServiceCoreMissing;
+    }
+    if message.starts_with("invalid domain routing exceptions") {
+        return Text::InvalidDomain;
     }
     if message.contains("config validation failed") {
         return Text::CoreRejected;

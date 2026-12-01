@@ -1,6 +1,6 @@
 # Third-party notices
 
-VRT Connect 0.1.0-alpha.6 is distributed with unmodified third-party binaries and dynamically uses permissively licensed Rust crates. This file records the components, versions, licenses, verification hashes and source locations.
+VRT Connect 0.1.0-alpha.7 is distributed with unmodified third-party binaries and dynamically uses permissively licensed Rust crates. This file records the components, versions, licenses, verification hashes and source locations.
 
 VRT Connect is an independent project. It is not affiliated with or endorsed by SagerNet, the sing-box project, XTLS, Xray-core, WireGuard LLC or the Wintun project.
 
@@ -36,6 +36,8 @@ Xray-core is licensed under the Mozilla Public License 2.0. VRT Connect redistri
 
 `geoip.dat` and `geosite.dat` come from the Loyalsoldier `v2ray-rules-dat` release `202611262204` and are licensed GPL-3.0-only. They are installed as separate data files next to `xray.exe`.
 
+The sing-box inline `geoip-ru.json` and `geosite-category-ru.json` rule sets are derived from the same DAT files. The GPL-3.0-only license applies to both extracts. `scripts/Generate-RussianRuleSets.py` checks the source hashes and reproduces the extracts from the pinned release above.
+
 ### Wintun
 
 sing-box embeds an unmodified Wintun 0.14.1 `wintun.dll` for the amd64 target. Wintun is Copyright (C) WireGuard LLC. The prebuilt binary is distributed under the Wintun Prebuilt Binaries License, which permits distribution alongside software that uses the Wintun API; VRT Connect does not call the Wintun API directly. VRT Connect does not modify, extract or reverse engineer the DLL.
@@ -44,7 +46,7 @@ The Windows installer additionally places an unmodified copy at `wintun\wintun.d
 
 ## GPL source offer
 
-VRT Connect 0.1.0-alpha.6 conveys unmodified sing-box 1.14.5 and GPL-3.0-only geo data. Corresponding source code is available at the upstream tags listed above. In addition, Vector Runtime Technologies will provide the complete corresponding source code for these components to any recipient, on request through the repository issue tracker, for at least three years from the release date (2026-11-29), at no charge beyond the cost of physical media if physical delivery is requested.
+VRT Connect 0.1.0-alpha.7 conveys unmodified sing-box 1.14.5 and GPL-3.0-only geo data. Corresponding source code is available at the upstream tags listed above. In addition, Vector Runtime Technologies will provide the complete corresponding source code for these components to any recipient, on request through the repository issue tracker, for at least three years from the release date (2026-11-29), at no charge beyond the cost of physical media if physical delivery is requested.
 
 VRT Connect's own source code is published in this repository under GPL-3.0-or-later.
 
@@ -66,3 +68,8 @@ The Windows installer is produced with Inno Setup 6.7.3 (Copyright (C) 1997-2026
 The SHA-256 values above were computed from the files included in the release archive. sing-box and Xray archives were additionally checked against the publishers' published checksums during preparation. Wintun and geo data hashes match the files recorded in [docs/DEFENDER-2026-11-27.md](docs/DEFENDER-2026-11-27.md).
 
 If a hash does not match, do not run the binary.
+# Country flag data
+
+- Flag artwork in the generated terminal atlas is derived from [flag-icons 7.5.0](https://github.com/lipis/flag-icons/tree/v7.5.0), MIT license. See `licenses/third-party/flag-icons-LICENSE.txt`.
+- Localized territory names are derived from [Unicode CLDR 48](https://github.com/unicode-org/cldr-json/tree/48.0.0), Unicode License V3. See `licenses/third-party/cldr-LICENSE.txt`.
+- The ISO identifier list was selected from [pycountry 24.6.1](https://pypi.org/project/pycountry/24.6.1/) at generation time. The generated data uses the ISO identifiers and CLDR display names.

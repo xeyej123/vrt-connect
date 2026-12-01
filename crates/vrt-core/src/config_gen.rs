@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
-use vrt_config::{DnsMode, RoutingMode, SplitMode};
+use vrt_config::{
+    DnsMode, DomainRouting, DomainRule, RouteAction, RoutingMode, SplitMode,
+    normalize_domain_suffix,
+};
 use vrt_protocols::*;
 
 use crate::split::CompiledSplit;
@@ -18,6 +21,8 @@ pub enum GenError {
     Split(#[from] crate::split::SplitError),
     #[error("application split rules require sing-box TUN mode")]
     SplitRequiresTun,
+    #[error("invalid domain routing exceptions")]
+    DomainRules,
 }
 
 pub struct GenOptions {
@@ -32,6 +37,7 @@ pub struct GenOptions {
     /// Xray gRPC stats API port (dokodemo-door inbound). 0 = stats disabled.
     pub xray_api_port: u16,
     pub split: CompiledSplit,
+    pub domain_routing: DomainRouting,
     /// Server address of the active profile — must bypass the tunnel (routing loop guard).
     pub server_addresses: Vec<String>,
     /// DNS servers for DnsMode::System, read from the OS by the caller.
@@ -53,6 +59,7 @@ impl Default for GenOptions {
             clash_api_port: 9097,
             xray_api_port: 9098,
             split: CompiledSplit::default(),
+            domain_routing: DomainRouting::default(),
             server_addresses: Vec::new(),
             system_dns_servers: Vec::new(),
         }
@@ -70,6 +77,7 @@ impl GenOptions {
             dns_mode: settings.dns_mode,
             doh_server: settings.doh_server.clone(),
             split: crate::split::compile_split_rules(settings.split_mode, &settings.split_rules),
+            domain_routing: settings.domain_routing.clone(),
             ..Self::default()
         }
     }
@@ -273,6 +281,15 @@ fn wireguard_endpoint(w: &WireguardParams, tag: &str) -> Value {
 }
 
 fn dns_block(opts: &GenOptions) -> Value {
+    if opts.domain_routing.enabled {
+        return json!({
+            "servers": [
+                {"type": "https", "tag": DOMAIN_DNS, "server": "1.1.1.1", "path": "/dns-query", "detour": "proxy"},
+                {"type": "udp", "tag": "dns-direct", "server": opts.system_dns_servers.first().map(String::as_str).unwrap_or("1.1.1.1")}
+            ],
+            "final": DOMAIN_DNS
+        });
+    }
     match opts.dns_mode {
         DnsMode::System => {
             let servers: Vec<String> = if opts.system_dns_servers.is_empty() {
@@ -321,9 +338,86 @@ fn url_host(u: &str) -> Option<String> {
     Some(host.split(':').next()?.to_string())
 }
 
+const RUSSIAN_SUFFIXES: [&str; 3] = ["ru", "xn--p1ai", "su"];
+const DOMAIN_DNS: &str = "vrt-domain-dns";
+
+fn domain_exceptions(policy: &DomainRouting) -> Result<Vec<DomainRule>, GenError> {
+    if !policy.enabled {
+        return Ok(Vec::new());
+    }
+    if policy.exceptions.len() > DomainRouting::MAX_EXCEPTIONS {
+        return Err(GenError::DomainRules);
+    }
+    let mut exceptions: Vec<_> = policy
+        .exceptions
+        .iter()
+        .map(|rule| {
+            Ok(DomainRule {
+                suffix: normalize_domain_suffix(&rule.suffix).ok_or(GenError::DomainRules)?,
+                action: rule.action,
+            })
+        })
+        .collect::<Result<_, GenError>>()?;
+    // A narrow exception wins over a broader suffix, regardless of list order.
+    exceptions
+        .sort_unstable_by(|a, b| (b.suffix.len(), &b.suffix).cmp(&(a.suffix.len(), &a.suffix)));
+    if exceptions
+        .windows(2)
+        .any(|pair| pair[0].suffix == pair[1].suffix)
+    {
+        return Err(GenError::DomainRules);
+    }
+    Ok(exceptions)
+}
+
+fn singbox_domain_policy(
+    policy: &DomainRouting,
+    exceptions: Vec<DomainRule>,
+    rules: &mut Vec<Value>,
+) -> Vec<Value> {
+    let mut sets = Vec::new();
+    for rule in exceptions {
+        let mut condition = json!({"domain_suffix": [rule.suffix]});
+        match rule.action {
+            RouteAction::Block => condition["action"] = "reject".into(),
+            action => {
+                condition["action"] = "route".into();
+                condition["outbound"] = if action == RouteAction::Direct {
+                    "direct"
+                } else {
+                    "proxy"
+                }
+                .into();
+            }
+        }
+        rules.push(condition);
+    }
+    rules.push(json!({"domain_suffix": RUSSIAN_SUFFIXES, "action": "route", "outbound": "direct"}));
+    if policy.geosite_ru {
+        let data: Value = serde_json::from_str(include_str!(
+            "../../../assets/routing/geosite-category-ru.json"
+        ))
+        .expect("generated GeoSite rule set");
+        sets.push(json!({"type": "inline", "tag": "geosite-category-ru", "rules": [data]}));
+        rules.push(
+            json!({"rule_set": "geosite-category-ru", "action": "route", "outbound": "direct"}),
+        );
+    }
+    if policy.geoip_ru {
+        let data: Value =
+            serde_json::from_str(include_str!("../../../assets/routing/geoip-ru.json"))
+                .expect("generated GeoIP rule set");
+        sets.push(json!({"type": "inline", "tag": "geoip-ru", "rules": [data]}));
+        rules.push(json!({"action": "resolve", "server": DOMAIN_DNS}));
+        rules.push(json!({"rule_set": "geoip-ru", "action": "route", "outbound": "direct"}));
+    }
+    sets
+}
+
 /// Generate complete sing-box config for a profile with routing mode + split rules.
 pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<Value, GenError> {
     validate_split(opts)?;
+    let domain_policy = &opts.domain_routing;
     let mut cfg = json!({
         "log": {"level": "info", "timestamp": true},
         "experimental": {
@@ -379,8 +473,19 @@ pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<V
     // DNS hijack for TUN
     if opts.routing_mode == RoutingMode::Tun {
         rules.push(json!({"inbound": "tun-in", "action": "sniff"}));
-        rules.push(json!({"inbound": "tun-in", "protocol": "dns", "action": "hijack-dns"}));
+        if domain_policy.enabled {
+            rules.push(json!({"type": "logical", "mode": "or", "rules": [
+                {"inbound": "tun-in", "protocol": "dns"}, {"inbound": "tun-in", "port": 53}
+            ], "action": "hijack-dns"}));
+        } else {
+            rules.push(json!({"inbound": "tun-in", "protocol": "dns", "action": "hijack-dns"}));
+        }
         rules.extend(opts.split.rules.iter().cloned());
+    } else if domain_policy.enabled {
+        rules.push(json!({"action": "sniff"}));
+        rules.push(json!({"type": "logical", "mode": "or", "rules": [
+            {"protocol": "dns"}, {"port": 53}
+        ], "action": "hijack-dns"}));
     }
     // routing-loop guard: proxy server itself must go direct
     if !opts.server_addresses.is_empty() {
@@ -410,17 +515,36 @@ pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<V
         }
         rules.push(rule);
     }
-    // private networks always direct
+    let sets = if domain_policy.enabled {
+        singbox_domain_policy(domain_policy, domain_exceptions(domain_policy)?, &mut rules)
+    } else {
+        Vec::new()
+    };
+    // Keep the existing LAN exception unless a more specific rule above matched.
     rules.push(json!({"ip_is_private": true, "action": "route", "outbound": "direct"}));
-    if opts.routing_mode == RoutingMode::Tun && opts.split.mode == SplitMode::Include {
+    if !domain_policy.enabled
+        && opts.routing_mode == RoutingMode::Tun
+        && opts.split.mode == SplitMode::Include
+    {
         rules.push(json!({"inbound": "tun-in", "action": "route", "outbound": "direct"}));
     }
     cfg["route"] = json!({
-        "default_domain_resolver": default_resolver(opts),
+        "default_domain_resolver": if domain_policy.enabled { DOMAIN_DNS } else { default_resolver(opts) },
         "rules": rules,
         "final": "proxy",
         "auto_detect_interface": true
     });
+    if !sets.is_empty() {
+        cfg["route"]["rule_set"] = json!(sets);
+    }
+    if domain_policy.enabled {
+        let proxy = if cfg.get("endpoints").is_some() {
+            &mut cfg["endpoints"][0]
+        } else {
+            &mut cfg["outbounds"][0]
+        };
+        proxy["domain_resolver"] = "dns-direct".into();
+    }
     Ok(cfg)
 }
 
@@ -439,18 +563,29 @@ fn validate_split(opts: &GenOptions) -> Result<(), GenError> {
 /// Generate Xray client config (proxy-only mode; Xray has no Windows TUN).
 pub fn generate_xray_config(p: &ServerProfile, opts: &GenOptions) -> Result<Value, GenError> {
     validate_split(opts)?;
+    let domain_policy = &opts.domain_routing;
     if opts.routing_mode == RoutingMode::Tun {
         return Err(GenError::UnsupportedByXray(
             "TUN mode requires sing-box (Xray-core has no Windows TUN inbound)".into(),
         ));
     }
     let outbound = xray_outbound(p, "proxy")?;
-    let inbounds = vec![
+    let mut inbounds = vec![
         json!({"tag": "socks-in", "port": opts.socks_port, "listen": "127.0.0.1", "protocol": "socks", "settings": {"udp": true}}),
         json!({"tag": "http-in", "port": opts.http_port, "listen": "127.0.0.1", "protocol": "http"}),
     ];
-    let mut routing_rules =
-        vec![json!({"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"})];
+    let lan = json!({"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"});
+    let mut routing_rules = Vec::new();
+    if domain_policy.enabled {
+        routing_rules
+            .push(json!({"type": "field", "inboundTag": [DOMAIN_DNS], "outboundTag": "proxy"}));
+        routing_rules.push(json!({"type": "field", "port": "53", "outboundTag": "proxy"}));
+        for inbound in &mut inbounds {
+            inbound["sniffing"] = json!({"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true});
+        }
+    } else {
+        routing_rules.push(lan.clone());
+    }
     if !opts.server_addresses.is_empty() {
         let ips: Vec<String> = opts
             .server_addresses
@@ -472,12 +607,44 @@ pub fn generate_xray_config(p: &ServerProfile, opts: &GenOptions) -> Result<Valu
                 .push(json!({"type": "field", "domain": domains, "outboundTag": "direct"}));
         }
     }
+    if domain_policy.enabled {
+        for rule in domain_exceptions(domain_policy)? {
+            let outbound = match rule.action {
+                RouteAction::Direct => "direct",
+                RouteAction::Tunnel => "proxy",
+                RouteAction::Block => "block",
+            };
+            routing_rules.push(json!({"type": "field", "domain": [format!("domain:{}", rule.suffix)], "outboundTag": outbound}));
+        }
+        let mut domains: Vec<_> = RUSSIAN_SUFFIXES
+            .iter()
+            .map(|suffix| format!("domain:{suffix}"))
+            .collect();
+        if domain_policy.geosite_ru {
+            domains.push("geosite:category-ru".into());
+        }
+        routing_rules.push(json!({"type": "field", "domain": domains, "outboundTag": "direct"}));
+        if domain_policy.geoip_ru {
+            routing_rules
+                .push(json!({"type": "field", "ip": ["geoip:ru"], "outboundTag": "direct"}));
+        }
+        routing_rules.push(lan);
+    }
     let mut cfg = json!({
         "log": {"loglevel": "warning"},
         "inbounds": inbounds,
         "outbounds": [outbound, {"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "blackhole"}],
         "routing": {"domainStrategy": "IPIfNonMatch", "rules": routing_rules}
     });
+    if domain_policy.enabled {
+        cfg["dns"] = json!({"servers": [{"address": "https://1.1.1.1/dns-query", "tag": DOMAIN_DNS}], "disableFallback": true});
+        // Force built-in DNS for direct destinations. A failed VPN lookup must
+        // not retry via the OS resolver as the non-forcing strategies can.
+        cfg["outbounds"][1]["streamSettings"] = json!({"sockopt": {"domainStrategy": "ForceIP"}});
+        if !domain_policy.geoip_ru {
+            cfg["routing"]["domainStrategy"] = "AsIs".into();
+        }
+    }
     if opts.xray_api_port != 0 {
         cfg["api"] = json!({"tag": "api", "services": ["StatsService"]});
         cfg["stats"] = json!({});
@@ -657,6 +824,98 @@ mod tests {
     use vrt_protocols::uri::parse_uri;
 
     const UUID: &str = "b831381d-6324-4d53-ad4f-8cda48b30811";
+
+    #[test]
+    fn domain_preset_keeps_application_priority_and_uses_tunneled_dns() {
+        let profile = parse_uri("socks://127.0.0.1:1080#domain-test").unwrap();
+        let settings = vrt_config::AppSettings {
+            split_mode: SplitMode::Include,
+            split_rules: vec![vrt_config::SplitRule {
+                path: r"C:\Apps\one.exe".into(),
+                action: RouteAction::Block,
+                enabled: true,
+                include_children: false,
+                label: None,
+            }],
+            domain_routing: DomainRouting {
+                enabled: true,
+                exceptions: vec![
+                    DomainRule {
+                        suffix: "ru".into(),
+                        action: RouteAction::Direct,
+                    },
+                    DomainRule {
+                        suffix: "private.example.ru".into(),
+                        action: RouteAction::Tunnel,
+                    },
+                ],
+                ..DomainRouting::default()
+            },
+            ..Default::default()
+        };
+        let opts = GenOptions::from_settings(&settings, RoutingMode::Tun);
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(rules[2].get("process_path_regex").is_some());
+        assert_eq!(rules[3]["domain_suffix"], json!(["private.example.ru"]));
+        assert_eq!(rules[3]["outbound"], "proxy");
+        assert_eq!(rules[5]["domain_suffix"], json!(RUSSIAN_SUFFIXES));
+        assert_eq!(cfg["route"]["final"], "proxy");
+        assert_eq!(cfg["route"]["default_domain_resolver"], DOMAIN_DNS);
+        assert_eq!(cfg["dns"]["final"], DOMAIN_DNS);
+        assert_eq!(cfg["dns"]["servers"][0]["detour"], "proxy");
+        assert_eq!(cfg["outbounds"][0]["domain_resolver"], "dns-direct");
+    }
+
+    #[test]
+    fn geo_options_are_independent_and_duplicate_idna_exceptions_fail() {
+        let profile = parse_uri("socks://127.0.0.1:1080#domain-test").unwrap();
+        for (geoip, geosite) in [(false, false), (true, false), (false, true), (true, true)] {
+            let opts = GenOptions {
+                domain_routing: DomainRouting {
+                    enabled: true,
+                    geoip_ru: geoip,
+                    geosite_ru: geosite,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let sb = generate_singbox_config(&profile, &opts).unwrap();
+            let xr = generate_xray_config(&profile, &opts).unwrap();
+            let s = sb["route"].to_string();
+            let x = xr["routing"].to_string();
+            assert_eq!(s.contains("geoip-ru"), geoip);
+            assert_eq!(x.contains("geoip:ru"), geoip);
+            assert_eq!(s.contains("geosite-category-ru"), geosite);
+            assert_eq!(x.contains("geosite:category-ru"), geosite);
+            assert_eq!(
+                xr["outbounds"][1]["streamSettings"]["sockopt"]["domainStrategy"],
+                "ForceIP"
+            );
+        }
+        let opts = GenOptions {
+            domain_routing: DomainRouting {
+                enabled: true,
+                exceptions: [".рф", "xn--p1ai"]
+                    .into_iter()
+                    .map(|suffix| DomainRule {
+                        suffix: suffix.into(),
+                        action: RouteAction::Block,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(matches!(
+            generate_singbox_config(&profile, &opts),
+            Err(GenError::DomainRules)
+        ));
+        assert!(matches!(
+            generate_xray_config(&profile, &opts),
+            Err(GenError::DomainRules)
+        ));
+    }
 
     #[test]
     fn singbox_vless_reality() {

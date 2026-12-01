@@ -63,6 +63,11 @@ pub struct TunnelRequest {
     pub doh_server: String,
     pub split: vrt_config::SplitMode,
     pub rules: Vec<vrt_config::SplitRule>,
+    #[serde(
+        default,
+        skip_serializing_if = "vrt_config::DomainRouting::is_disabled"
+    )]
+    pub domain_routing: vrt_config::DomainRouting,
     pub ipv6: bool,
     pub mtu: u32,
     pub scoped: Vec<IpAddr>,

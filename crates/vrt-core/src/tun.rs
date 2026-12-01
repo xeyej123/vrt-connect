@@ -41,6 +41,10 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
     if request.profile.tls.insecure
         || !(1280..=9000).contains(&request.mtu)
         || request.rules.len() > 128
+        || (request.domain_routing.enabled
+            && (!request.scoped.is_empty()
+                || request.domain_routing.exceptions.len()
+                    > vrt_config::DomainRouting::MAX_EXCEPTIONS))
         || request.profile.port == 0
         || request.profile.address.is_empty()
         || request.scoped.len() > 16
@@ -87,6 +91,7 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
         },
         doh_server: request.doh_server,
         split: compile_split_rules(request.split, &request.rules),
+        domain_routing: request.domain_routing,
         clash_api_port: metrics_port,
         system_dns_servers,
         ..Default::default()
@@ -120,7 +125,10 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
     }
     config["route"]["auto_detect_interface"] = false.into();
     config["route"]["default_interface"] = uplink.friendly_name.clone().into();
-    if !opts.split.rules.is_empty() || request.split == SplitMode::Include {
+    if opts.domain_routing.enabled
+        || !opts.split.rules.is_empty()
+        || request.split == SplitMode::Include
+    {
         let sources = [
             route_source(uplink.if_index, UPLINK_PROBE).ok(),
             route_source(uplink.if_index, "2606:4700:4700::1111".parse().unwrap()).ok(),
@@ -141,7 +149,7 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
     };
     // Use explicit bootstrap servers reachable via the pre-existing interface.
     // A Windows local resolver could recurse into our own per-interface DNS.
-    if matches!(opts.dns_mode, DnsMode::Doh | DnsMode::Vpn) {
+    if opts.domain_routing.enabled || matches!(opts.dns_mode, DnsMode::Doh | DnsMode::Vpn) {
         config["dns"]["servers"][1] = json!({
             "type": "udp", "tag": "dns-direct",
             "server": opts.system_dns_servers.first().map(String::as_str).unwrap_or("1.1.1.1")

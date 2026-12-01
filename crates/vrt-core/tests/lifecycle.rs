@@ -83,6 +83,331 @@ fn opts_for(base: u16) -> GenOptions {
 }
 
 #[tokio::test]
+#[ignore = "runs real cores from the isolated VRT_DOMAIN_TEST_CORES directory"]
+async fn russian_domain_routes_and_dns_use_the_expected_loopback_paths() {
+    use serde_json::json;
+    use std::{
+        net::Ipv4Addr,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+    use tokio::net::{TcpListener, TcpStream};
+    use vrt_config::{DomainRouting, DomainRule, RouteAction};
+
+    let scratch = Path::new(&std::env::var("VRT_DOMAIN_TEST_CORES").unwrap())
+        .canonicalize()
+        .unwrap();
+    let dir = scratch.join("experiment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manager = CoreManager::new(
+        Some(scratch.join("sing-box.exe")),
+        Some(scratch.join("xray.exe")),
+        dir.clone(),
+    );
+
+    let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let origin_port = origin.local_addr().unwrap().port();
+    let origin_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = origin.accept().await {
+            tokio::spawn(async move {
+                if stream.read_u8().await.is_ok() {
+                    let _ = stream.write_all(b"D").await;
+                }
+            });
+        }
+    });
+    let dns = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let dns_addr = dns.local_addr().unwrap();
+    let dns_queries = Arc::new(AtomicUsize::new(0));
+    let counted = dns_queries.clone();
+    let dns_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = dns.accept().await {
+            let counted = counted.clone();
+            tokio::spawn(async move {
+                while let Ok(size) = stream.read_u16().await {
+                    let mut query = vec![0; usize::from(size)];
+                    if stream.read_exact(&mut query).await.is_err() || query.len() < 17 {
+                        break;
+                    }
+                    let mut end = 12;
+                    while end < query.len() && query[end] != 0 {
+                        end += 1 + usize::from(query[end]);
+                    }
+                    if end + 5 > query.len() {
+                        break;
+                    }
+                    let is_a = query[end + 1..end + 3] == [0, 1];
+                    let mut reply = vec![
+                        query[0],
+                        query[1],
+                        0x81,
+                        0x80,
+                        0,
+                        1,
+                        0,
+                        u8::from(is_a),
+                        0,
+                        0,
+                        0,
+                        0,
+                    ];
+                    reply.extend_from_slice(&query[12..end + 5]);
+                    if is_a {
+                        let ip = if query.get(12..18) == Some(b"\x05geoip") {
+                            [2, 16, 20, 1]
+                        } else {
+                            [127, 0, 0, 1]
+                        };
+                        reply.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4]);
+                        reply.extend_from_slice(&ip);
+                    }
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    if stream.write_u16(reply.len() as u16).await.is_err()
+                        || stream.write_all(&reply).await.is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream_port = upstream.local_addr().unwrap().port();
+    let dns_detours = Arc::new(AtomicUsize::new(0));
+    let detours = dns_detours.clone();
+    let proxy_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = upstream.accept().await {
+            let detours = detours.clone();
+            tokio::spawn(async move {
+                async fn serve(
+                    stream: &mut TcpStream,
+                    dns: std::net::SocketAddr,
+                    detours: Arc<AtomicUsize>,
+                ) -> std::io::Result<()> {
+                    let mut greeting = [0; 2];
+                    stream.read_exact(&mut greeting).await?;
+                    let mut methods = vec![0; usize::from(greeting[1])];
+                    stream.read_exact(&mut methods).await?;
+                    stream.write_all(&[5, 0]).await?;
+                    let mut request = [0; 4];
+                    stream.read_exact(&mut request).await?;
+                    let size = match request[3] {
+                        1 => 4,
+                        3 => usize::from(stream.read_u8().await?),
+                        4 => 16,
+                        _ => return Ok(()),
+                    };
+                    let mut address = vec![0; size];
+                    stream.read_exact(&mut address).await?;
+                    let port = stream.read_u16().await?;
+                    stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await?;
+                    if address == [127, 0, 0, 1] && port == dns.port() {
+                        let mut resolver = TcpStream::connect(dns).await?;
+                        while let Ok(size) = stream.read_u16().await {
+                            let mut query = vec![0; usize::from(size)];
+                            stream.read_exact(&mut query).await?;
+                            detours.fetch_add(1, Ordering::Relaxed);
+                            resolver.write_u16(size).await?;
+                            resolver.write_all(&query).await?;
+                            let size = resolver.read_u16().await?;
+                            let mut reply = vec![0; usize::from(size)];
+                            resolver.read_exact(&mut reply).await?;
+                            stream.write_u16(size).await?;
+                            stream.write_all(&reply).await?;
+                        }
+                    } else {
+                        stream.read_u8().await?;
+                        stream.write_all(b"P").await?;
+                    }
+                    Ok(())
+                }
+                let _ = serve(&mut stream, dns_addr, detours).await;
+            });
+        }
+    });
+
+    for kind in [CoreKind::SingBox, CoreKind::Xray] {
+        dns_queries.store(0, Ordering::Relaxed);
+        dns_detours.store(0, Ordering::Relaxed);
+        let mut opts = GenOptions {
+            socks_port: unused_tcp_port(),
+            http_port: unused_tcp_port(),
+            xray_api_port: 0,
+            clash_api_port: 0,
+            domain_routing: DomainRouting {
+                enabled: true,
+                geoip_ru: true,
+                geosite_ru: true,
+                exceptions: [
+                    ("local.invalid", RouteAction::Direct),
+                    ("tunnel.vrt-test.ru", RouteAction::Tunnel),
+                    ("block.vrt-test.ru", RouteAction::Block),
+                ]
+                .into_iter()
+                .map(|(suffix, action)| DomainRule {
+                    suffix: suffix.into(),
+                    action,
+                })
+                .collect(),
+            },
+            ..Default::default()
+        };
+        let profile = socks_loop_profile(upstream_port);
+        manager
+            .validate(kind, &manager.generate(kind, &profile, &opts).unwrap())
+            .await
+            .unwrap();
+        if kind == CoreKind::SingBox {
+            opts.routing_mode = RoutingMode::Tun;
+            manager
+                .validate(kind, &manager.generate(kind, &profile, &opts).unwrap())
+                .await
+                .unwrap();
+            opts.routing_mode = RoutingMode::SystemProxy;
+        }
+        // Resolve with a loopback TCP fixture. Remove the unrelated LAN policy
+        // because the fixture normally answers 127.0.0.1. Redirect a successful
+        // GeoIP match to loopback before any connection can use the public test IP.
+        let mut config = manager.generate(kind, &profile, &opts).unwrap();
+        if kind == CoreKind::SingBox {
+            config["dns"]["servers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("path");
+            config["dns"]["servers"][0]["type"] = "tcp".into();
+            config["dns"]["servers"][0]["server"] = "127.0.0.1".into();
+            config["dns"]["servers"][0]["server_port"] = dns_addr.port().into();
+            config["dns"]["servers"][1] =
+                json!({"type":"tcp", "tag":"dns-direct", "server":"127.0.0.1", "server_port":9});
+            config["experimental"] = json!({});
+            config["route"]["auto_detect_interface"] = false.into();
+            let rules = config["route"]["rules"].as_array_mut().unwrap();
+            rules.retain(|rule| rule["ip_is_private"].is_null());
+            rules
+                .iter_mut()
+                .find(|rule| rule["rule_set"] == "geoip-ru")
+                .unwrap()["override_address"] = "127.0.0.1".into();
+        } else {
+            config["dns"]["servers"][0]["address"] = format!("tcp://{dns_addr}").into();
+            let mut direct = config["outbounds"][1].clone();
+            direct["tag"] = "geoip-loopback".into();
+            direct["settings"] = json!({"redirect":format!("127.0.0.1:{origin_port}")});
+            config["outbounds"].as_array_mut().unwrap().push(direct);
+            let rules = config["routing"]["rules"].as_array_mut().unwrap();
+            rules.retain(|rule| rule["ip"] != json!(["geoip:private"]));
+            rules
+                .iter_mut()
+                .find(|rule| rule["ip"] == json!(["geoip:ru"]))
+                .unwrap()["outboundTag"] = "geoip-loopback".into();
+        }
+        let path = dir.join(format!("{}.json", kind.as_str()));
+        std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let exe = if kind == CoreKind::SingBox {
+            scratch.join("sing-box.exe")
+        } else {
+            scratch.join("xray.exe")
+        };
+        let mut core = vrt_core::process::CoreProcess::spawn(
+            &exe,
+            &["run", "-c", path.to_str().unwrap()],
+            &scratch,
+            &dir.join(format!("{}.log", kind.as_str())),
+        )
+        .await
+        .unwrap();
+        let checked = [
+            ("vrt-test.ru", Some(b'D')),
+            ("sub.vrt-test.ru", Some(b'D')),
+            ("vrt-test.xn--p1ai", Some(b'D')),
+            ("vrt-test.su", Some(b'D')),
+            ("vrt-test.notru", Some(b'P')),
+            ("vrt-test.ru.invalid", Some(b'P')),
+            ("tunnel.vrt-test.ru", Some(b'P')),
+            ("local.invalid", Some(b'D')),
+            ("vk.com", Some(b'D')),
+            ("geoip.vrt-test.invalid", Some(b'D')),
+            ("block.vrt-test.ru", None),
+        ];
+        for (host, expected) in checked {
+            assert_eq!(
+                domain_probe(opts.socks_port, host, origin_port).await,
+                expected,
+                "{}: {host}",
+                kind.as_str()
+            );
+        }
+        assert!(
+            dns_detours.load(Ordering::Relaxed) > 0 && dns_queries.load(Ordering::Relaxed) > 0,
+            "{} did not resolve via the upstream",
+            kind.as_str()
+        );
+        assert_eq!(
+            dns_queries.load(Ordering::Relaxed),
+            dns_detours.load(Ordering::Relaxed),
+            "{} sent a query directly to the fixture resolver",
+            kind.as_str()
+        );
+        core.stop().await.unwrap();
+        println!(
+            "{}: verified {} routes; DNS queries through mock VPN {}",
+            kind.as_str(),
+            checked.len(),
+            dns_detours.load(Ordering::Relaxed)
+        );
+    }
+    origin_task.abort();
+    dns_task.abort();
+    proxy_task.abort();
+}
+
+fn unused_tcp_port() -> u16 {
+    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn domain_probe(port: u16, host: &str, destination_port: u16) -> Option<u8> {
+    let mut stream = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if let Ok(stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                break stream;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("core listener");
+    tokio::time::timeout(Duration::from_secs(4), async {
+        stream.write_all(&[5, 1, 0]).await.ok()?;
+        assert_eq!(stream.read_u16().await.ok()?, 0x0500);
+        let mut connect = vec![5, 1, 0, 3, host.len() as u8];
+        connect.extend_from_slice(host.as_bytes());
+        connect.extend_from_slice(&destination_port.to_be_bytes());
+        connect.push(b'x');
+        stream.write_all(&connect).await.ok()?;
+        let mut header = [0; 4];
+        stream.read_exact(&mut header).await.ok()?;
+        if header[1] != 0 {
+            return None;
+        }
+        let tail = match header[3] {
+            1 => 6,
+            3 => usize::from(stream.read_u8().await.ok()?) + 2,
+            4 => 18,
+            _ => return None,
+        };
+        stream.read_exact(&mut vec![0; tail]).await.ok()?;
+        stream.read_u8().await.ok()
+    })
+    .await
+    .expect("route probe timed out")
+}
+
+#[tokio::test]
 async fn singbox_lifecycle_and_metrics() {
     let root = workspace_root();
     let state = temp_state("sb");

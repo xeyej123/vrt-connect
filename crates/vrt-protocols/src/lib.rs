@@ -1,3 +1,4 @@
+pub mod country;
 pub mod model;
 pub mod uri;
 

@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.6"
+#define AppVersion "0.1.0-alpha.7"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
 #ifndef PayloadDir
@@ -22,8 +22,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.6
-VersionInfoProductVersion=0.1.0.6
+VersionInfoVersion=0.1.0.7
+VersionInfoProductVersion=0.1.0.7
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
@@ -101,12 +101,12 @@ Source: "{#PayloadDir}\SHA256SUMS.txt"; DestName: "vrt-setup-hashes.txt"; Flags:
 Source: "{#PayloadDir}\scripts\*.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
-Name: "{commondesktop}\{#AppName}"; Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
+Name: "{commondesktop}\{#AppName}"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\scripts\Archive-VrtShortcuts.ps1"""; WorkingDir: "{app}"; Flags: runhidden nowait runasoriginaluser; Check: CanLaunchClient
-Filename: "{win}\System32\conhost.exe"; Parameters: """{app}\vrt.exe"""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
+Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
 
 [Code]
 
@@ -283,7 +283,8 @@ begin
   Script := Directory + '\' + ScriptName;
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '"';
   if ScriptName = 'Install-VrtFromSetup.ps1' then
-    Params := Params + ' -AppDir "' + ExpandConstant('{app}') + '" -Action ' + Action;
+    Params := Params + ' -AppDir "' + ExpandConstant('{app}') + '" -Action ' + Action +
+      ' -ExpectedVersion "{#AppVersion}"';
   Result := '';
   if not ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
        Params, Directory, SW_HIDE, ewWaitUntilTerminated, ExitCode, Output) then

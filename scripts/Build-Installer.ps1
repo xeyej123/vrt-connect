@@ -103,7 +103,7 @@ $copy = {
     }
 }
 
-& $copy @($exe) $payload
+& $copy @($exe, (Join-Path $CargoTarget 'release\vrt-window.exe')) $payload
 & $copy @((Join-Path $repo 'cores\sing-box\1.14.5\sing-box.exe')) (Join-Path $payload 'cores\sing-box\1.14.5')
 $null = New-Item -ItemType Directory -Force -Path (Join-Path $payload 'cores\xray\26.11.9')
 & $copy @(
@@ -139,9 +139,15 @@ Assert-Hash (Join-Path $payload 'cores\sing-box\1.14.5\sing-box.exe') 'EDFF63565
 Assert-Hash (Join-Path $payload 'cores\xray\26.11.9\xray.exe') '1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185'
 Assert-Hash (Join-Path $payload 'wintun\wintun.dll') $WintunSha256
 
+$definition = Get-Content -LiteralPath (Join-Path $repo 'installer\VRT-Connect.iss') -Raw
+if ($definition -notmatch '(?m)^#define AppVersion "([^"]+)"\r?$') {
+    throw 'Could not read AppVersion from the installer source.'
+}
+$expectedVersion = $Matches[1]
 $version = (& $exe --version | Out-String).Trim()
-if ($version -notmatch '0\.1\.0-alpha\.6') {
-    throw "Unexpected vrt.exe version: $version"
+$productVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+if ($version -ne "vrt $expectedVersion" -or $productVersion -ne $expectedVersion) {
+    throw "Client and setup versions differ: setup '$expectedVersion', CLI '$version', PE ProductVersion '$productVersion'."
 }
 $exeBytes = [IO.File]::ReadAllBytes($exe)
 $exeText = [Text.Encoding]::ASCII.GetString($exeBytes)

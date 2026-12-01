@@ -364,7 +364,7 @@ fn set_console_title() {
     unsafe {
         let _ = SetConsoleTitleW(PCWSTR(title.as_ptr()));
         let window = GetConsoleWindow();
-        if !window.is_invalid() {
+        if !window.is_invalid() && std::env::var_os("WT_SESSION").is_none() {
             let _ = ShowWindow(window, SW_RESTORE);
             let _ = SetForegroundWindow(window);
         }

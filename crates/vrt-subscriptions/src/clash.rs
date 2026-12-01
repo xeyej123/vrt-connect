@@ -16,6 +16,9 @@ struct ClashProxy {
     kind: String,
     server: String,
     port: u16,
+    country_hint: Option<serde_yaml_ng::Value>,
+    country_code: Option<serde_yaml_ng::Value>,
+    country: Option<serde_yaml_ng::Value>,
     // vmess / vless / trojan / tuic
     uuid: Option<String>,
     password: Option<String>,
@@ -161,7 +164,16 @@ fn convert(p: ClashProxy) -> Result<ServerProfile, String> {
         },
         reality: None,
         subscription_id: None,
-        country_hint: None,
+        country_hint: [
+            p.country_hint.as_ref(),
+            p.country_code.as_ref(),
+            p.country.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(serde_yaml_ng::Value::as_str)
+        .find_map(vrt_protocols::country::from_metadata)
+        .map(|entry| entry.code.to_owned()),
         favorite: false,
     };
 

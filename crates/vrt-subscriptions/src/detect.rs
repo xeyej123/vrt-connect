@@ -181,19 +181,18 @@ fn import_uri_list(lines: &[&str], format: BodyFormat) -> Result<ImportOutcome, 
     })
 }
 
-/// Guess a country hint from emoji flags or common name patterns. Purely cosmetic.
+/// Preserve a valid flag from the original label for presentation.
 pub fn country_hint_from_name(name: &str) -> Option<String> {
-    // Regional indicator symbols -> ISO code
-    let chars: Vec<char> = name.chars().collect();
-    for w in chars.windows(2) {
-        let (a, b) = (w[0] as u32, w[1] as u32);
-        if (0x1F1E6..=0x1F1FF).contains(&a) && (0x1F1E6..=0x1F1FF).contains(&b) {
-            let c1 = (a - 0x1F1E6 + b'A' as u32) as u8 as char;
-            let c2 = (b - 0x1F1E6 + b'A' as u32) as u8 as char;
-            return Some(format!("{c1}{c2}"));
-        }
-    }
-    None
+    vrt_protocols::country::emoji_country(name).map(|country| country.code.to_owned())
+}
+
+pub(crate) fn provider_country(value: &serde_json::Value) -> Option<String> {
+    ["country_hint", "country_code", "country"]
+        .into_iter()
+        .find_map(|key| {
+            let value = value.get(key)?.as_str()?;
+            vrt_protocols::country::from_metadata(value).map(|country| country.code.to_owned())
+        })
 }
 
 pub fn apply_hints(servers: &mut [ServerProfile]) {
