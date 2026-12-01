@@ -1,0 +1,31 @@
+[Unit]
+Description=VRT Connect Linux Edition tunnel service
+After=network.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=20s
+User=root
+Group=vrtvpn
+RuntimeDirectory=vrt-tunnel
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/lib/vrt-connect/vrt tun-daemon
+ExecStopPost=/usr/lib/vrt-connect/vrt tun-recover
+KillMode=control-group
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+
+[Install]
+WantedBy=multi-user.target

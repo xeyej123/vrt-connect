@@ -59,6 +59,26 @@ enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     TunService { owner_sid: String },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    TunRecover,
+    /// Report Linux OS, networking services and dependencies without modifying them.
+    #[cfg(target_os = "linux")]
+    Doctor,
+    /// Request the current IPv4/IPv6 egress addresses from ipify.
+    #[cfg(target_os = "linux")]
+    PublicIp,
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    TunDaemon {
+        #[arg(long, default_value = "/run/vrt-tunnel/control.sock")]
+        socket: PathBuf,
+        #[arg(
+            long,
+            default_value = "/usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box"
+        )]
+        engine: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -81,6 +101,25 @@ async fn main() -> std::process::ExitCode {
 async fn run(args: Args) -> Result<()> {
     let json_mode = args.json;
     match &args.command {
+        #[cfg(target_os = "linux")]
+        Some(Command::Doctor) => return emit(vrt_core::linux::environment().await, json_mode),
+        #[cfg(target_os = "linux")]
+        Some(Command::PublicIp) => {
+            return emit(vrt_core::linux::public_addresses().await?, json_mode);
+        }
+
+        #[cfg(target_os = "linux")]
+        Some(Command::TunRecover) => {
+            vrt_core::linux::tunnel::recover().await?;
+            return Ok(());
+        }
+
+        #[cfg(target_os = "linux")]
+        Some(Command::TunDaemon { socket, engine }) => {
+            vrt_core::linux::tunnel::daemon(socket, engine).await?;
+            return Ok(());
+        }
+
         Some(Command::Routes { destination, all }) => {
             return match destination {
                 Some(ip) => emit(
@@ -175,7 +214,7 @@ async fn run(args: Args) -> Result<()> {
     }
     let settings = storage.load_settings()?;
     let mut manager = CoreManager::discover(&std::env::current_dir()?, storage.state_dir());
-    if args.command.is_none()
+    if (args.command.is_none() || cfg!(target_os = "linux"))
         && (manager.singbox_exe.is_none() || manager.xray_exe.is_none())
         && let Ok(exe) = std::env::current_exe()
         && let Some(directory) = exe.parent()
@@ -199,9 +238,15 @@ async fn run(args: Args) -> Result<()> {
     if let Some(path) = &settings.core_paths.xray {
         manager.xray_exe = Some(path.into());
     }
-    let local_dns = || {
+    #[cfg(target_os = "linux")]
+    manager.use_system_fallback();
+    let local_dns = || -> Result<Vec<String>> {
         if settings.dns_mode == DnsMode::System {
-            vrt_network_windows::system_dns_servers()
+            #[cfg(target_os = "linux")]
+            let servers = vrt_core::linux::system_dns_servers()?;
+            #[cfg(not(target_os = "linux"))]
+            let servers = vrt_network_windows::system_dns_servers()?;
+            Ok(servers)
         } else {
             Ok(Vec::new())
         }
@@ -240,10 +285,17 @@ async fn run(args: Args) -> Result<()> {
                     };
                     vrt_core::RunningCore::start_tun(profile, &settings, scoped).await?
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                {
+                    if !scoped.is_empty() {
+                        bail!("Linux TUN requires full system routing");
+                    }
+                    vrt_core::RunningCore::start_linux_tun(profile, &settings).await?
+                }
+                #[cfg(not(any(windows, target_os = "linux")))]
                 {
                     let _ = scoped;
-                    bail!("Wintun is available only on Windows");
+                    bail!("TUN is unavailable on this build");
                 }
             } else {
                 manager

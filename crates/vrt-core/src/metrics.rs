@@ -48,7 +48,7 @@ impl MetricsClient {
         Self::singbox_inner(clash_port, None)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn singbox_with_secret(clash_port: u16, secret: String) -> Self {
         Self::singbox_inner(clash_port, Some(secret))
     }

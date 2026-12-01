@@ -8,10 +8,10 @@ authors.workspace = true
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+serde_json.workspace = true
 tokio.workspace = true
 vrt-config.workspace = true
 vrt-protocols.workspace = true

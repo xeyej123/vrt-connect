@@ -43,9 +43,9 @@ pub enum BackendError {
         core: String,
         status: std::process::ExitStatus,
     },
-    #[error("Windows TUN requires the VRT network service with verified rollback")]
+    #[error("TUN requires the VRT network service with verified rollback")]
     TunServiceRequired,
-    #[error("the Windows network service is required to enable the kill switch")]
+    #[error("the VRT network service is required to enable the kill switch")]
     KillSwitchRequiresService,
     #[error("profiles with disabled TLS certificate verification are disabled")]
     InsecureProfile,
@@ -76,6 +76,13 @@ impl CoreManager {
         }
     }
 
+    /// Discover system-installed cores after the caller has checked its explicit paths.
+    #[cfg(target_os = "linux")]
+    pub fn use_system_fallback(&mut self) {
+        self.singbox_exe = self.singbox_exe.take().or_else(|| system_core("sing-box"));
+        self.xray_exe = self.xray_exe.take().or_else(|| system_core("xray"));
+    }
+
     /// Discover cores under `root/cores/<name>/<version>/` picking the highest version dir.
     pub fn discover(root: &Path, state_dir: PathBuf) -> Self {
         let find = |name: &str, exe: &str| -> Option<PathBuf> {
@@ -92,9 +99,10 @@ impl CoreManager {
                 .map(|v| v.join(exe))
                 .find(|p| p.is_file())
         };
+        let executable = |name| format!("{name}{}", std::env::consts::EXE_SUFFIX);
         Self {
-            singbox_exe: find("sing-box", "sing-box.exe"),
-            xray_exe: find("xray", "xray.exe"),
+            singbox_exe: find("sing-box", &executable("sing-box")),
+            xray_exe: find("xray", &executable("xray")),
             state_dir,
         }
     }
@@ -307,6 +315,12 @@ impl CoreManager {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn system_core(name: &str) -> Option<PathBuf> {
+    let path = Path::new("/usr/bin").join(name);
+    path.is_file().then_some(path)
+}
+
 #[cfg(windows)]
 fn legacy_config_owner(name: &str) -> Option<u32> {
     let id = name
@@ -334,6 +348,8 @@ pub struct RunningCore {
 
 enum CoreHandle {
     Local(Box<CoreProcess>),
+    #[cfg(target_os = "linux")]
+    LinuxTun(crate::linux::tunnel::Active),
     #[cfg(windows)]
     Tun(vrt_network_windows::service::ActiveTunnel),
 }
@@ -394,9 +410,31 @@ impl RunningCore {
         ))
     }
 
+    #[cfg(target_os = "linux")]
+    pub async fn start_linux_tun(
+        profile: &ServerProfile,
+        settings: &vrt_config::AppSettings,
+    ) -> Result<(Self, crate::metrics::MetricsClient), BackendError> {
+        let session = crate::linux::tunnel::Active::connect(profile, settings).await?;
+        let metrics = crate::metrics::MetricsClient::singbox_with_secret(
+            GenOptions::default().clash_api_port,
+            session.ready.secret.clone(),
+        );
+        Ok((
+            Self {
+                kind: CoreKind::SingBox,
+                handle: CoreHandle::LinuxTun(session),
+                profile_name: profile.name.clone(),
+            },
+            metrics,
+        ))
+    }
+
     pub fn interface_index(&self) -> Option<u32> {
         match &self.handle {
             CoreHandle::Local(_) => None,
+            #[cfg(target_os = "linux")]
+            CoreHandle::LinuxTun(session) => Some(session.ready.index),
             #[cfg(windows)]
             CoreHandle::Tun(session) => Some(session.ready.interface_index),
         }
@@ -405,6 +443,8 @@ impl RunningCore {
     pub fn pid(&self) -> Option<u32> {
         match &self.handle {
             CoreHandle::Local(process) => process.pid(),
+            #[cfg(target_os = "linux")]
+            CoreHandle::LinuxTun(session) => Some(session.ready.pid),
             #[cfg(windows)]
             CoreHandle::Tun(session) => Some(session.ready.pid),
         }
@@ -413,6 +453,8 @@ impl RunningCore {
     pub fn is_running(&mut self) -> bool {
         match &mut self.handle {
             CoreHandle::Local(process) => process.is_running(),
+            #[cfg(target_os = "linux")]
+            CoreHandle::LinuxTun(session) => session.is_running(),
             #[cfg(windows)]
             CoreHandle::Tun(session) => session.is_running(),
         }
@@ -421,6 +463,8 @@ impl RunningCore {
     pub fn log_tail(&self, bytes: usize) -> String {
         match &self.handle {
             CoreHandle::Local(process) => process.log_tail(bytes),
+            #[cfg(target_os = "linux")]
+            CoreHandle::LinuxTun(_) => String::new(),
             #[cfg(windows)]
             CoreHandle::Tun(_) => String::new(),
         }
@@ -430,6 +474,8 @@ impl RunningCore {
     pub async fn stop(self) -> Result<(), BackendError> {
         match self.handle {
             CoreHandle::Local(mut process) => process.stop().await?,
+            #[cfg(target_os = "linux")]
+            CoreHandle::LinuxTun(session) => session.stop().await?,
             #[cfg(windows)]
             CoreHandle::Tun(session) => session.stop().await?,
         }

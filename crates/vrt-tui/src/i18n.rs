@@ -1,12 +1,12 @@
 use vrt_config::Language;
 
 macro_rules! translations {
-    ($($key:ident => ($en:literal, $ru:literal)),+ $(,)?) => {
+    ($($(#[$attr:meta])* $key:ident => ($en:literal, $ru:literal)),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Text { $($key),+ }
+        pub enum Text { $($(#[$attr])* $key),+ }
 
         pub fn get(lang: Language, text: Text) -> &'static str {
-            match text { $(Text::$key => match lang { Language::En => $en, Language::Ru => $ru }),+ }
+            match text { $($(#[$attr])* Text::$key => match lang { Language::En => $en, Language::Ru => $ru }),+ }
         }
     };
 }
@@ -37,15 +37,30 @@ translations! {
     CoreMissing => ("Selected core executable was not found.", "Исполняемый файл выбранного ядра не найден."),
     CoreRejected => ("The core rejected these settings or this profile.", "Ядро отклонило настройки или профиль."),
     RequiresTun => ("Application rules require TUN mode.", "Для правил приложений нужен режим TUN."),
+    #[cfg(target_os = "linux")]
+    TunLinuxFailed => ("Linux TUN could not start. Check access and the VRT service journal.", "Linux TUN не запущен. Проверьте доступ и журнал службы VRT."),
+    #[cfg(target_os = "linux")]
+    TunLinuxSettings => ("Linux TUN requires sing-box, IPv6 and no application or scoped rules.", "Linux TUN требует sing-box, IPv6 и отключённых правил приложений и адресов."),
+    #[cfg(not(any(windows, target_os = "linux")))]
+    TunUnavailable => ("TUN is unavailable in this build. Select Local SOCKS to connect.", "В этой сборке режим TUN недоступен. Для подключения выберите локальный прокси."),
     TunFailed => ("TUN unavailable. Check the VRT Windows service and competing VPN routes.", "TUN недоступен. Проверьте службу VRT и маршруты других VPN."),
+    #[cfg(windows)]
     ServiceMissing => ("The VRT Windows service is not installed.", "Служба VRT для Windows не установлена."),
+    #[cfg(windows)]
     ServiceCancelled => ("Windows elevation was cancelled.", "Запрос прав администратора отменён."),
+    #[cfg(windows)]
     ServiceDenied => ("Windows denied access to the VRT service.", "Windows отказала в доступе к службе VRT."),
+    #[cfg(windows)]
     ServiceStartFailed => ("Windows could not start the VRT service.", "Windows не смогла запустить службу VRT."),
+    #[cfg(windows)]
     ServiceTimeout => ("The VRT service did not respond. Check for another VRT session.", "Служба VRT не ответила. Проверьте, нет ли другого сеанса VRT."),
+    #[cfg(windows)]
     RouteConflict => ("Windows selected another route. Full TUN cannot start with the current routes.", "Windows выбрала другой маршрут. Полный TUN недоступен с текущими маршрутами."),
+    #[cfg(windows)]
     DnsGuardFailed => ("TUN stopped because DNS leak protection could not start.", "TUN остановлен, поскольку не удалось запустить защиту DNS."),
+    #[cfg(windows)]
     ServiceCoreMissing => ("The installed VRT service is missing sing-box.", "В установке службы VRT отсутствует sing-box."),
+    #[cfg(windows)]
     KillSwitchUnavailable => ("The general kill switch is unavailable. Check connection settings.", "Общий kill switch недоступен. Проверьте параметры подключения."),
     Switching => ("Switching servers after restoring the previous network state.", "Смена сервера после восстановления прежних сетевых настроек."),
     Insecure => ("The profile disables TLS verification.", "Профиль отключает проверку TLS."),

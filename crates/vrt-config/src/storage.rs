@@ -22,13 +22,18 @@ pub enum StorageError {
     Migration(#[from] crate::settings::MigrationError),
 }
 
-/// Directory layout under %LOCALAPPDATA%\VRTConnect (or an explicit root for tests).
+/// Platform data directories, or one explicit root for portable use and tests.
 #[derive(Debug, Clone)]
 pub struct Storage {
     root: PathBuf,
+    config: PathBuf,
+    state: PathBuf,
+    cache: PathBuf,
+    logs: PathBuf,
 }
 
 impl Storage {
+    #[cfg(not(target_os = "linux"))]
     pub fn open_default() -> Result<Self, StorageError> {
         let base = directories::ProjectDirs::from("tech", "VRT", "VRTConnect")
             .map(|d| d.data_local_dir().to_path_buf())
@@ -41,22 +46,74 @@ impl Storage {
         Self::open_at(base)
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn open_default() -> Result<Self, StorageError> {
+        let dirs =
+            directories::ProjectDirs::from("tech", "VRT", "VRTConnect").ok_or_else(|| {
+                StorageError::Io {
+                    path: "XDG base directories".into(),
+                    source: std::io::Error::other("could not locate the user home directory"),
+                }
+            })?;
+        let root = dirs.data_local_dir().to_path_buf();
+        if root
+            .join("config.json")
+            .try_exists()
+            .map_err(|source| StorageError::Io {
+                path: root.display().to_string(),
+                source,
+            })?
+        {
+            return Self::open_at(root);
+        }
+        let state = dirs.state_dir().ok_or_else(|| StorageError::Io {
+            path: "XDG_STATE_HOME".into(),
+            source: std::io::Error::other("could not locate the user state directory"),
+        })?;
+        Self {
+            root,
+            config: dirs.config_dir().to_path_buf(),
+            state: state.to_path_buf(),
+            logs: state.join("logs"),
+            cache: dirs.cache_dir().to_path_buf(),
+        }
+        .initialize()
+    }
+
     pub fn open_at(root: PathBuf) -> Result<Self, StorageError> {
-        for sub in [
-            "subscriptions",
-            "secrets",
-            "themes",
-            "logs",
-            "state",
-            "cache",
+        Self {
+            config: root.clone(),
+            state: root.join("state"),
+            logs: root.join("logs"),
+            cache: root.join("cache"),
+            root,
+        }
+        .initialize()
+    }
+
+    fn initialize(self) -> Result<Self, StorageError> {
+        for path in [
+            self.config.clone(),
+            self.subscriptions_dir(),
+            self.secrets_dir(),
+            self.themes_dir(),
+            self.logs_dir(),
+            self.state_dir(),
+            self.cache_dir(),
         ] {
-            let p = root.join(sub);
-            fs::create_dir_all(&p).map_err(|e| StorageError::Io {
-                path: p.display().to_string(),
-                source: e,
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&path).map_err(|source| StorageError::Io {
+                path: path.display().to_string(),
+                source,
             })?;
         }
-        Ok(Self { root })
+        Ok(self)
     }
 
     pub fn root(&self) -> &Path {
@@ -64,7 +121,7 @@ impl Storage {
     }
 
     pub fn config_path(&self) -> PathBuf {
-        self.root.join("config.json")
+        self.config.join("config.json")
     }
 
     pub fn subscriptions_dir(&self) -> PathBuf {
@@ -76,19 +133,19 @@ impl Storage {
     }
 
     pub fn themes_dir(&self) -> PathBuf {
-        self.root.join("themes")
+        self.config.join("themes")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.root.join("logs")
+        self.logs.clone()
     }
 
     pub fn state_dir(&self) -> PathBuf {
-        self.root.join("state")
+        self.state.clone()
     }
 
     pub fn cache_dir(&self) -> PathBuf {
-        self.root.join("cache")
+        self.cache.clone()
     }
 
     /// Load settings; on corrupt file, restore from .bak if present, else defaults.
