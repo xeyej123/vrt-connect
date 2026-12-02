@@ -12,13 +12,24 @@
 те же каталоги XDG.
 
 1. Добавьте тестовую учётную запись в группу `vrtvpn` и войдите в новый сеанс.
-2. Запустите службу командой `sudo systemctl start vrt-tunnel.service`.
+2. Включите запуск службы при загрузке и запустите её сейчас:
+
+   ```sh
+   sudo systemctl enable --now vrt-tunnel.service
+   systemctl is-enabled vrt-tunnel.service
+   systemctl is-active vrt-tunnel.service
+   ```
+
+   Последние две команды должны показать `enabled` и `active`.
+   Служба ждёт подключения из VRT Connect. Сам VPN включается через
+   CONNECT или `vrt run`.
 3. Импортируйте профиль через `vrt import`. Выберите режим TUN с включённым
    IPv6, ядро Auto или sing-box и профиль без правил приложений.
 4. Нажмите CONNECT или запустите `vrt run 1 --tun`. Для Disconnect
    используйте TUI или Ctrl+C в CLI. Дождитесь подтверждения остановки.
-5. Остановите службу командой `sudo systemctl stop vrt-tunnel.service`
-   после Disconnect. Пакет удаляется через `sudo pacman -R vrt-connect-linux`.
+5. Чтобы отключить автозапуск и остановить службу, после Disconnect
+   выполните `sudo systemctl disable --now vrt-tunnel.service`.
+   Пакет Arch удаляется через `sudo pacman -R vrt-connect-linux`.
 
 Portable-архив содержит клиент, ядра, файлы службы и лицензии. Для TUN
 он подключается к системной службе из пакета. Для Proxy Mode можно
