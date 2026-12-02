@@ -1,0 +1,36 @@
+#!/bin/sh
+# Used by package managers as root. A fresh install starts the listener only.
+set -eu
+
+unit=vrt-tunnel.service
+
+start_if_booted() {
+    if [ -d /run/systemd/system ]; then
+        if ! systemctl daemon-reload || ! systemctl start "$unit"; then
+            printf 'VRT Connect: %s could not be started; see the systemd journal.\n' "$unit" >&2
+        fi
+    fi
+}
+
+case "${1:-}" in
+    install)
+        systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf
+        systemctl --root=/ enable "$unit"
+        start_if_booted
+        ;;
+    upgrade)
+        if systemctl --root=/ is-enabled --quiet "$unit"; then
+            start_if_booted
+        fi
+        ;;
+    remove)
+        if [ -d /run/systemd/system ]; then
+            systemctl stop "$unit"
+        fi
+        systemctl --root=/ disable "$unit"
+        ;;
+    *)
+        printf '%s\n' 'Usage: service-setup install|upgrade|remove' >&2
+        exit 2
+        ;;
+esac

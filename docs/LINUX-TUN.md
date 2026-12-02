@@ -8,21 +8,18 @@
 
 Установите пакет `vrt-connect-linux` через `pacman -U`. Если в VM
 установлен старый `vrt-connect-proxy`, удалите его перед установкой.
-Пакет не включает службу при загрузке. Пользовательские данные используют
+Новая установка Arch, DEB или RPM включает автозапуск службы и запускает
+её, если systemd уже работает. При обновлении сохраняется выбранное
+администратором состояние автозапуска. Пользовательские данные используют
 те же каталоги XDG.
 
 1. Добавьте тестовую учётную запись в группу `vrtvpn` и войдите в новый сеанс.
-2. Включите запуск службы при загрузке и запустите её сейчас:
-
-   ```sh
-   sudo systemctl enable --now vrt-tunnel.service
-   systemctl is-enabled vrt-tunnel.service
-   systemctl is-active vrt-tunnel.service
-   ```
-
-   Последние две команды должны показать `enabled` и `active`.
-   Служба ждёт подключения из VRT Connect. Сам VPN включается через
-   CONNECT или `vrt run`.
+2. После новой установки systemd запустит службу автоматически. Проверить
+   её можно командами `systemctl is-enabled vrt-tunnel.service` и
+   `systemctl is-active vrt-tunnel.service`. Если вы обновились со сборки,
+   где она была отключена, включите её один раз командой
+   `sudo systemctl enable --now vrt-tunnel.service`.
+   Сам VPN включается через CONNECT или `vrt run`.
 3. Импортируйте профиль через `vrt import`. Выберите режим TUN с включённым
    IPv6, ядро Auto или sing-box и профиль без правил приложений.
 4. Нажмите CONNECT или запустите `vrt run 1 --tun`. Для Disconnect

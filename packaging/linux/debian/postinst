@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    if [ -z "${2:-}" ]; then
+        /usr/lib/vrt-connect/service-setup install
+    else
+        /usr/lib/vrt-connect/service-setup upgrade
+    fi
+fi
