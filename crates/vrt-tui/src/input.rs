@@ -571,6 +571,7 @@ impl App {
                 }
             }
             Setting::Ipv6 => settings.ipv6 = !settings.ipv6,
+            Setting::LocalBypass => settings.bypass_local_network = !settings.bypass_local_network,
             Setting::Language => {
                 settings.language = if settings.language == Language::En {
                     Language::Ru
@@ -640,6 +641,13 @@ impl App {
                     Text::Enabled
                 } else {
                     Text::Disabled
+                })
+                .into(),
+            Setting::LocalBypass => self
+                .t(if settings.bypass_local_network {
+                    Text::On
+                } else {
+                    Text::Off
                 })
                 .into(),
             Setting::Socks => settings.local_socks_port.to_string(),

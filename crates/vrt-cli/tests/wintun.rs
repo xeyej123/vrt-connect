@@ -92,6 +92,7 @@ async fn wintun_offline_full() -> Result<()> {
         mtu: 1500,
         scoped: Vec::new(),
         probe_diagnostics: false,
+        bypass_local_network: false,
     })
     .await?;
     let wfp_active = active_objects()?;
@@ -505,6 +506,7 @@ async fn wintun_ipv4_application_routes_and_rollback() -> Result<()> {
             mtu: settings.tun_mtu,
             scoped: vec![ip],
             probe_diagnostics: true,
+            bypass_local_network: false,
         })
         .await?;
         let diagnostics = tokio::spawn(split_diagnostics(
@@ -612,6 +614,7 @@ async fn wintun_ipv6_https_and_udp_dns() -> Result<()> {
         mtu: 1500,
         scoped: vec![ip],
         probe_diagnostics: false,
+        bypass_local_network: false,
     })
     .await?;
     let http = async {
@@ -687,6 +690,7 @@ async fn wintun_ipv4_udp() -> Result<()> {
         mtu: 1500,
         scoped: vec![ip],
         probe_diagnostics: false,
+        bypass_local_network: false,
     })
     .await?;
     let rx = async {
@@ -741,6 +745,7 @@ async fn wintun_abrupt_client_exit() -> Result<()> {
             mtu: 1500,
             scoped: if full { Vec::new() } else { vec![ip] },
             probe_diagnostics: false,
+            bypass_local_network: false,
         })
         .await?;
         ensure!(

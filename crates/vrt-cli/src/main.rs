@@ -214,6 +214,9 @@ async fn run(args: Args) -> Result<()> {
                 .context("profile number is out of range")?;
             let mut options = GenOptions::from_settings(&settings, RoutingMode::Tun);
             options.system_dns_servers = local_dns()?;
+            if settings.bypass_local_network {
+                options.local_networks = vrt_core::local_network::detect()?;
+            }
             let config = manager.generate(CoreKind::SingBox, profile, &options)?;
             manager.validate(CoreKind::SingBox, &config).await?;
             emit(

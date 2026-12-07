@@ -73,6 +73,8 @@ pub struct TunnelRequest {
     pub scoped: Vec<IpAddr>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub probe_diagnostics: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bypass_local_network: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,6 +83,9 @@ pub struct TunnelReady {
     pub interface_index: u32,
     pub metrics_port: u16,
     pub metrics_secret: String,
+    /// Set only by a service that applied the requested local-network bypass.
+    #[serde(default)]
+    pub local_bypass: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -658,5 +663,36 @@ mod tests {
     fn owner_cannot_inject_another_access_entry() {
         assert!(validate_sid("S-1-5-21-123-456-789-1001").is_ok());
         assert!(validate_sid("S-1-5-21)(A;;GA;;;WD").is_err());
+    }
+
+    #[test]
+    fn local_bypass_request_field_round_trips_and_defaults_off() {
+        let request = |bypass_local_network| TunnelRequest {
+            profile: vrt_protocols::uri::parse_uri("socks://127.0.0.1:1080#p").unwrap(),
+            dns: vrt_config::DnsMode::System,
+            doh_server: "https://1.1.1.1/dns-query".into(),
+            split: vrt_config::SplitMode::Exclude,
+            rules: Vec::new(),
+            domain_routing: vrt_config::DomainRouting::default(),
+            ipv6: true,
+            mtu: 9000,
+            scoped: Vec::new(),
+            probe_diagnostics: false,
+            bypass_local_network,
+        };
+        let off = serde_json::to_string(&request(false)).unwrap();
+        assert!(!off.contains("bypass_local_network"));
+        let decoded: TunnelRequest = serde_json::from_str(&off).unwrap();
+        assert!(!decoded.bypass_local_network);
+        let on = serde_json::to_string(&request(true)).unwrap();
+        assert!(on.contains(r#""bypass_local_network":true"#));
+        let decoded: TunnelRequest = serde_json::from_str(&on).unwrap();
+        assert!(decoded.bypass_local_network);
+
+        let ready: TunnelReady = serde_json::from_str(
+            r#"{"pid":1,"interface_index":2,"metrics_port":3,"metrics_secret":"s"}"#,
+        )
+        .unwrap();
+        assert!(!ready.local_bypass);
     }
 }

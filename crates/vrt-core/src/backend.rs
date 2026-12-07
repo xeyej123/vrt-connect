@@ -49,6 +49,10 @@ pub enum BackendError {
     KillSwitchRequiresService,
     #[error("profiles with disabled TLS certificate verification are disabled")]
     InsecureProfile,
+    #[error("could not read local network interfaces: {0}")]
+    LocalNetworks(String),
+    #[error("the installed VRT service cannot apply Bypass Local Network; update the service")]
+    LocalBypassUnsupported,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
@@ -149,6 +153,10 @@ impl CoreManager {
         let kind = select_core(profile, mode, settings.preferred_core.as_deref())?;
         let mut opts = GenOptions::from_settings(settings, mode);
         opts.system_dns_servers = system_dns_servers.to_vec();
+        if settings.bypass_local_network {
+            opts.local_networks = crate::local_network::detect()
+                .map_err(|error| BackendError::LocalNetworks(error.to_string()))?;
+        }
         let metrics = match kind {
             CoreKind::SingBox => crate::metrics::MetricsClient::singbox(opts.clash_api_port),
             CoreKind::Xray => crate::metrics::MetricsClient::xray(
@@ -377,9 +385,15 @@ impl RunningCore {
                 mtu: settings.tun_mtu,
                 scoped,
                 probe_diagnostics: false,
+                bypass_local_network: settings.bypass_local_network,
             },
         )
         .await?;
+        // An older service ignores the request field; stop it instead of running without the bypass.
+        if settings.bypass_local_network && !session.ready.local_bypass {
+            let _ = session.stop().await;
+            return Err(BackendError::LocalBypassUnsupported);
+        }
         let metrics = crate::metrics::MetricsClient::singbox_with_secret(
             session.ready.metrics_port,
             session.ready.metrics_secret.clone(),

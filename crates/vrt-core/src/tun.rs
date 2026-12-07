@@ -19,6 +19,7 @@ use vrt_network_windows::{
 use crate::{
     backend::{CoreKind, CoreManager},
     config_gen::{GenOptions, generate_singbox_config},
+    local_network::{self, LocalNetwork},
     process::CoreProcess,
     split::compile_split_rules,
 };
@@ -31,6 +32,8 @@ struct Session {
     _split_probe: Option<SplitProbe>,
     ready: TunnelReady,
     destinations: Vec<IpAddr>,
+    /// Subnets baked into the running config. A subnet that disappears ends the session.
+    local_networks: Option<Vec<LocalNetwork>>,
 }
 
 pub fn dispatch(owner_sid: String) -> io::Result<()> {
@@ -80,6 +83,14 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
         .port();
     let metrics_secret = route_lease::adapter_name()?;
     let system_dns_servers = vrt_network_windows::system_dns_servers().unwrap_or_default();
+    let local_networks = if request.bypass_local_network {
+        Some(
+            local_network::detect()
+                .map_err(|error| io::Error::other(format!("reading local networks: {error}")))?,
+        )
+    } else {
+        None
+    };
     let opts = GenOptions {
         routing_mode: RoutingMode::Tun,
         ipv6: request.ipv6,
@@ -94,6 +105,8 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
         domain_routing: request.domain_routing,
         clash_api_port: metrics_port,
         system_dns_servers,
+        bypass_local_network: request.bypass_local_network,
+        local_networks: local_networks.clone().unwrap_or_default(),
         ..Default::default()
     };
     let mut config = generate_singbox_config(&request.profile, &opts).map_err(io::Error::other)?;
@@ -170,9 +183,11 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
     wait_adapter(&alias, &mut core).await?;
     let index = route_lease::adapter_index(&alias)?;
     dns_guard = if request.scoped.is_empty() {
-        Some(DnsGuard::install(index, &exe).map_err(|error| {
-            io::Error::other(format!("installing DNS leak protection: {error}"))
-        })?)
+        Some(
+            DnsGuard::install(index, &exe, &resolver_permits(&local_networks)).map_err(
+                |error| io::Error::other(format!("installing DNS leak protection: {error}")),
+            )?,
+        )
     } else {
         None
     };
@@ -201,12 +216,28 @@ async fn start(request: TunnelRequest) -> io::Result<Box<dyn TunnelSession>> {
             interface_index,
             metrics_port,
             metrics_secret,
+            local_bypass: request.bypass_local_network,
         },
         destinations,
+        local_networks,
     }))
 }
 
 const UPLINK_PROBE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+
+/// LAN DNS servers the DNS guard may permit on port 53. None (bypass off)
+/// permits nothing and keeps the pre-feature blocking exactly as it was.
+fn resolver_permits(local_networks: &Option<Vec<LocalNetwork>>) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for network in local_networks.as_deref().unwrap_or_default() {
+        for resolver in &network.resolvers {
+            if !out.contains(resolver) {
+                out.push(*resolver);
+            }
+        }
+    }
+    out
+}
 
 fn restrict_dns_bootstrap(config: &mut serde_json::Value) -> io::Result<()> {
     let resolver = config["dns"]["final"]
@@ -485,6 +516,7 @@ impl TunnelSession for Session {
             interface_index: self.ready.interface_index,
             metrics_port: self.ready.metrics_port,
             metrics_secret: self.ready.metrics_secret.clone(),
+            local_bypass: self.ready.local_bypass,
         }
     }
 
@@ -493,6 +525,17 @@ impl TunnelSession for Session {
             return Err(io::Error::other("sing-box exited"));
         }
         verify_selection(&self.destinations, self.ready.interface_index)?;
+        if let Some(expected) = &self.local_networks {
+            let current = local_network::detect()
+                .map_err(|error| io::Error::other(format!("reading local networks: {error}")))?;
+            // Any subnet or LAN-resolver change makes the baked rules stale. Routes
+            // and DNS must be rebuilt, which requires a new session.
+            if !local_network::same_scope(expected, &current) {
+                return Err(io::Error::other(
+                    "local network changed; reconnect to apply Bypass Local Network",
+                ));
+            }
+        }
         self.routes.refresh()
     }
 
@@ -636,5 +679,82 @@ mod tests {
         assert_eq!(rules[5]["rules"][1]["invert"], true);
         assert_eq!(rules[5]["action"], "reject");
         assert_eq!(rules[6]["ip_is_private"], true);
+    }
+
+    #[test]
+    fn bypass_bakes_ipv4_and_ipv6_resolvers_into_the_permit_plan() {
+        let nets = local_network::derive(&[
+            local_network::LocalAddress {
+                interface: "Ethernet".into(),
+                wireless: false,
+                address: "192.168.1.20".parse().unwrap(),
+                prefix_len: 24,
+                dns_servers: vec![
+                    "192.168.1.1".parse().unwrap(),
+                    "224.0.0.251".parse().unwrap(),
+                ],
+            },
+            local_network::LocalAddress {
+                interface: "Ethernet".into(),
+                wireless: false,
+                address: "fd12:3456::10".parse().unwrap(),
+                prefix_len: 64,
+                dns_servers: vec!["fd12:3456::1".parse().unwrap(), "8.8.8.8".parse().unwrap()],
+            },
+        ]);
+        let plan =
+            vrt_network_windows::dns_guard::permit_specs(&resolver_permits(&Some(nets))).unwrap();
+        // Router IPv4 and ULA IPv6 resolvers: two filters each. The multicast and
+        // public addresses are not resolvers of these subnets and never appear.
+        assert_eq!(plan.len(), 4);
+        assert_eq!(
+            plan.iter()
+                .filter(|spec| matches!(
+                    spec,
+                    vrt_network_windows::dns_guard::PermitSpec::V4 { .. }
+                ))
+                .count(),
+            2
+        );
+        assert_eq!(
+            plan.iter()
+                .filter(|spec| matches!(
+                    spec,
+                    vrt_network_windows::dns_guard::PermitSpec::V6 { .. }
+                ))
+                .count(),
+            2
+        );
+        assert!(plan.iter().any(|spec| matches!(
+            spec,
+            vrt_network_windows::dns_guard::PermitSpec::V6 { tcp: true, .. }
+        )));
+    }
+
+    #[test]
+    fn resolver_permits_follow_only_the_baked_lan_detection() {
+        assert!(resolver_permits(&None).is_empty());
+        let ethernet = local_network::derive(&[local_network::LocalAddress {
+            interface: "Ethernet".into(),
+            wireless: false,
+            address: "192.168.1.20".parse().unwrap(),
+            prefix_len: 24,
+            dns_servers: vec!["192.168.1.1".parse().unwrap()],
+        }]);
+        assert_eq!(
+            resolver_permits(&Some(ethernet.clone())),
+            vec![IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))]
+        );
+        // Wi-Fi resolver outside its own subnet adds nothing; a shared resolver is listed once.
+        let wifi = local_network::derive(&[local_network::LocalAddress {
+            interface: "Wi-Fi".into(),
+            wireless: true,
+            address: "10.0.0.9".parse().unwrap(),
+            prefix_len: 24,
+            dns_servers: vec!["8.8.8.8".parse().unwrap(), "192.168.1.1".parse().unwrap()],
+        }]);
+        let mut both = wifi;
+        both.extend(ethernet);
+        assert_eq!(resolver_permits(&Some(both)).len(), 1);
     }
 }

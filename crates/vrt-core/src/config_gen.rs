@@ -5,7 +5,10 @@ use vrt_config::{
 };
 use vrt_protocols::*;
 
-use crate::split::CompiledSplit;
+use crate::{
+    local_network::{self, FIXED_IPV4, FIXED_IPV6, LocalNetwork},
+    split::CompiledSplit,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenError {
@@ -44,6 +47,10 @@ pub struct GenOptions {
     /// sing-box `type: local` is unreliable when another VPN's TUN is active,
     /// so System mode uses explicit UDP servers instead. Empty = fall back to 1.1.1.1.
     pub system_dns_servers: Vec<String>,
+    /// Send connected local subnets DIRECT instead of the blanket RFC1918 exception.
+    pub bypass_local_network: bool,
+    /// Connected Ethernet/Wi-Fi subnets, read only when `bypass_local_network` is set.
+    pub local_networks: Vec<LocalNetwork>,
 }
 
 impl Default for GenOptions {
@@ -62,6 +69,8 @@ impl Default for GenOptions {
             domain_routing: DomainRouting::default(),
             server_addresses: Vec::new(),
             system_dns_servers: Vec::new(),
+            bypass_local_network: false,
+            local_networks: Vec::new(),
         }
     }
 }
@@ -78,6 +87,7 @@ impl GenOptions {
             doh_server: settings.doh_server.clone(),
             split: crate::split::compile_split_rules(settings.split_mode, &settings.split_rules),
             domain_routing: settings.domain_routing.clone(),
+            bypass_local_network: settings.bypass_local_network,
             ..Self::default()
         }
     }
@@ -414,10 +424,71 @@ fn singbox_domain_policy(
     sets
 }
 
+/// DIRECT outbounds bound to each interface's own subnets, then the fixed local ranges on the
+/// default route. Interfaces are bound explicitly so traffic to a LAN on a second adapter does
+/// not follow the default interface.
+struct LocalBypass {
+    outbounds: Vec<Value>,
+    rules: Vec<Value>,
+    dns_servers: Vec<Value>,
+    dns_rules: Vec<Value>,
+}
+
+/// Names that belong to the LAN. Queries for them go to the LAN resolver, not the VPN.
+const LAN_SUFFIXES: [&str; 3] = ["local", "lan", "home.arpa"];
+
+fn singbox_local_bypass(networks: &[LocalNetwork]) -> LocalBypass {
+    let mut interfaces: Vec<&str> = Vec::new();
+    for network in networks {
+        if !interfaces.contains(&network.interface.as_str()) {
+            interfaces.push(&network.interface);
+        }
+    }
+    let tag_for = |interface: &str| {
+        let index = interfaces.iter().position(|known| *known == interface);
+        format!("lan-{}", index.unwrap_or_default())
+    };
+    let mut outbounds = Vec::new();
+    let mut rules = Vec::new();
+    for (index, interface) in interfaces.iter().enumerate() {
+        let tag = format!("lan-{index}");
+        let cidrs: Vec<String> = networks
+            .iter()
+            .filter(|network| network.interface == *interface)
+            .map(LocalNetwork::cidr)
+            .collect();
+        outbounds.push(json!({"type": "direct", "tag": tag, "bind_interface": interface}));
+        rules.push(json!({"ip_cidr": cidrs, "action": "route", "outbound": tag}));
+    }
+    let fixed: Vec<&str> = FIXED_IPV4.into_iter().chain(FIXED_IPV6).collect();
+    rules.push(json!({"ip_cidr": fixed, "action": "route", "outbound": "direct"}));
+    let mut dns_servers = Vec::new();
+    let mut dns_rules = Vec::new();
+    if let Some((resolver, network)) = local_network::lan_resolver(networks) {
+        dns_servers.push(json!({
+            "type": "udp",
+            "tag": "dns-lan",
+            "server": resolver.to_string(),
+            "detour": tag_for(&network.interface)
+        }));
+        dns_rules
+            .push(json!({"domain_suffix": LAN_SUFFIXES, "action": "route", "server": "dns-lan"}));
+    }
+    LocalBypass {
+        outbounds,
+        rules,
+        dns_servers,
+        dns_rules,
+    }
+}
+
 /// Generate complete sing-box config for a profile with routing mode + split rules.
 pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<Value, GenError> {
     validate_split(opts)?;
     let domain_policy = &opts.domain_routing;
+    let local_bypass = opts
+        .bypass_local_network
+        .then(|| singbox_local_bypass(&opts.local_networks));
     let mut cfg = json!({
         "log": {"level": "info", "timestamp": true},
         "experimental": {
@@ -435,6 +506,9 @@ pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<V
         cfg["endpoints"] = json!([wireguard_endpoint(w, "proxy")]);
     } else {
         outbounds.insert(0, singbox_outbound(p, "proxy")?);
+    }
+    if let Some(bypass) = &local_bypass {
+        outbounds.extend(bypass.outbounds.iter().cloned());
     }
     cfg["outbounds"] = json!(outbounds);
 
@@ -467,6 +541,14 @@ pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<V
 
     // DNS
     cfg["dns"] = dns_block(opts);
+    if let Some(bypass) = &local_bypass
+        && !bypass.dns_servers.is_empty()
+    {
+        if let Some(servers) = cfg["dns"]["servers"].as_array_mut() {
+            servers.extend(bypass.dns_servers.iter().cloned());
+        }
+        cfg["dns"]["rules"] = json!(bypass.dns_rules);
+    }
 
     // route
     let mut rules: Vec<Value> = Vec::new();
@@ -521,7 +603,10 @@ pub fn generate_singbox_config(p: &ServerProfile, opts: &GenOptions) -> Result<V
         Vec::new()
     };
     // Keep the existing LAN exception unless a more specific rule above matched.
-    rules.push(json!({"ip_is_private": true, "action": "route", "outbound": "direct"}));
+    match local_bypass {
+        Some(bypass) => rules.extend(bypass.rules),
+        None => rules.push(json!({"ip_is_private": true, "action": "route", "outbound": "direct"})),
+    }
     if !domain_policy.enabled
         && opts.routing_mode == RoutingMode::Tun
         && opts.split.mode == SplitMode::Include
@@ -560,6 +645,19 @@ fn validate_split(opts: &GenOptions) -> Result<(), GenError> {
     Ok(())
 }
 
+fn xray_lan_rule(opts: &GenOptions) -> Value {
+    if !opts.bypass_local_network {
+        return json!({"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"});
+    }
+    let mut ip: Vec<String> = FIXED_IPV4
+        .into_iter()
+        .chain(FIXED_IPV6)
+        .map(str::to_owned)
+        .collect();
+    ip.extend(opts.local_networks.iter().map(LocalNetwork::cidr));
+    json!({"type": "field", "ip": ip, "outboundTag": "direct"})
+}
+
 /// Generate Xray client config (proxy-only mode; Xray has no Windows TUN).
 pub fn generate_xray_config(p: &ServerProfile, opts: &GenOptions) -> Result<Value, GenError> {
     validate_split(opts)?;
@@ -574,7 +672,7 @@ pub fn generate_xray_config(p: &ServerProfile, opts: &GenOptions) -> Result<Valu
         json!({"tag": "socks-in", "port": opts.socks_port, "listen": "127.0.0.1", "protocol": "socks", "settings": {"udp": true}}),
         json!({"tag": "http-in", "port": opts.http_port, "listen": "127.0.0.1", "protocol": "http"}),
     ];
-    let lan = json!({"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"});
+    let lan = xray_lan_rule(opts);
     let mut routing_rules = Vec::new();
     if domain_policy.enabled {
         routing_rules
@@ -1023,5 +1121,249 @@ mod tests {
             .find(|r| r.get("domain").is_some() || r.get("ip_cidr").is_some())
             .unwrap();
         assert_eq!(guard["outbound"], "direct");
+    }
+
+    fn local(interface: &str, wireless: bool, address: &str, prefix_len: u8) -> LocalNetwork {
+        crate::local_network::derive(&[crate::local_network::LocalAddress {
+            interface: interface.into(),
+            wireless,
+            address: address.parse().unwrap(),
+            prefix_len,
+            dns_servers: Vec::new(),
+        }])
+        .remove(0)
+    }
+
+    fn local_with_dns(interface: &str, address: &str, prefix_len: u8, dns: &str) -> LocalNetwork {
+        crate::local_network::derive(&[crate::local_network::LocalAddress {
+            interface: interface.into(),
+            wireless: false,
+            address: address.parse().unwrap(),
+            prefix_len,
+            dns_servers: vec![dns.parse().unwrap()],
+        }])
+        .remove(0)
+    }
+
+    #[test]
+    fn bypass_sends_local_names_to_the_lan_resolver_on_its_interface() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let opts = GenOptions {
+            routing_mode: RoutingMode::Tun,
+            bypass_local_network: true,
+            // `derive` sorts by interface name, so Ethernet comes first and is lan-0.
+            local_networks: vec![
+                local_with_dns("Ethernet", "192.168.1.20", 24, "192.168.1.1"),
+                local("Wi-Fi", true, "10.10.0.8", 24),
+            ],
+            ..Default::default()
+        };
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        let server = cfg["dns"]["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["tag"] == "dns-lan")
+            .unwrap();
+        assert_eq!(
+            server,
+            &json!({"type": "udp", "tag": "dns-lan", "server": "192.168.1.1", "detour": "lan-0"})
+        );
+        let rule = &cfg["dns"]["rules"][0];
+        assert_eq!(rule["server"], "dns-lan");
+        assert_eq!(rule["domain_suffix"], json!(["local", "lan", "home.arpa"]));
+        assert_eq!(cfg["dns"]["final"], "dns-sys-0");
+    }
+
+    #[test]
+    fn bypass_without_a_lan_resolver_leaves_dns_untouched() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let plain = generate_singbox_config(
+            &profile,
+            &GenOptions {
+                routing_mode: RoutingMode::Tun,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bypass = generate_singbox_config(
+            &profile,
+            &GenOptions {
+                routing_mode: RoutingMode::Tun,
+                bypass_local_network: true,
+                local_networks: vec![local("Ethernet", false, "192.168.1.20", 24)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plain["dns"], bypass["dns"]);
+    }
+
+    #[test]
+    fn bypass_off_keeps_the_legacy_private_exception() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let cfg = generate_singbox_config(&profile, &GenOptions::default()).unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(rules.iter().any(|r| r["ip_is_private"] == true));
+        assert_eq!(cfg["outbounds"].as_array().unwrap().len(), 2);
+        let opts = GenOptions {
+            local_networks: vec![local("Ethernet", false, "192.168.1.20", 24)],
+            ..Default::default()
+        };
+        let ignored = generate_singbox_config(&profile, &opts).unwrap();
+        assert_eq!(ignored, cfg);
+        assert!(!cfg.to_string().contains("lan-"));
+    }
+
+    #[test]
+    fn bypass_on_binds_each_subnet_to_its_own_interface() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let opts = GenOptions {
+            routing_mode: RoutingMode::Tun,
+            bypass_local_network: true,
+            local_networks: vec![
+                local("Ethernet", false, "192.168.1.20", 24),
+                local("Wi-Fi", true, "10.10.0.8", 24),
+            ],
+            ..Default::default()
+        };
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        let outbounds = cfg["outbounds"].as_array().unwrap();
+        assert_eq!(
+            outbounds[2],
+            json!({"type": "direct", "tag": "lan-0", "bind_interface": "Ethernet"})
+        );
+        assert_eq!(
+            outbounds[3],
+            json!({"type": "direct", "tag": "lan-1", "bind_interface": "Wi-Fi"})
+        );
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(rules.iter().all(|r| r.get("ip_is_private").is_none()));
+        assert!(!cfg.to_string().contains("10.0.0.0/8"));
+        let lan0 = rules.iter().find(|r| r["outbound"] == "lan-0").unwrap();
+        assert_eq!(lan0["ip_cidr"], json!(["192.168.1.0/24"]));
+        let fixed = rules
+            .iter()
+            .find(|r| r["outbound"] == "direct" && r.get("ip_cidr").is_some())
+            .unwrap();
+        let fixed = fixed["ip_cidr"].as_array().unwrap();
+        for range in [
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "224.0.0.0/24",
+            "239.255.255.250/32",
+            "255.255.255.255/32",
+            "fe80::/10",
+            "ff02::/16",
+            "ff05::/16",
+        ] {
+            assert!(fixed.contains(&json!(range)), "{range}");
+        }
+    }
+
+    #[test]
+    fn bypass_rules_stay_below_application_and_domain_priority() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let settings = vrt_config::AppSettings {
+            split_rules: vec![vrt_config::SplitRule {
+                path: r"C:\Apps\one.exe".into(),
+                action: RouteAction::Block,
+                enabled: true,
+                include_children: false,
+                label: None,
+            }],
+            domain_routing: DomainRouting {
+                enabled: true,
+                exceptions: vec![DomainRule {
+                    suffix: "nas.example".into(),
+                    action: RouteAction::Tunnel,
+                }],
+                ..Default::default()
+            },
+            bypass_local_network: true,
+            ..Default::default()
+        };
+        let mut opts = GenOptions::from_settings(&settings, RoutingMode::Tun);
+        opts.local_networks = vec![local("Ethernet", false, "192.168.1.20", 24)];
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let app = rules
+            .iter()
+            .position(|r| r.get("process_path_regex").is_some())
+            .unwrap();
+        let domain = rules
+            .iter()
+            .position(|r| r["domain_suffix"] == json!(["nas.example"]))
+            .unwrap();
+        let lan = rules.iter().position(|r| r["outbound"] == "lan-0").unwrap();
+        assert!(app < domain && domain < lan);
+    }
+
+    #[test]
+    fn include_mode_keeps_lan_rules_above_the_include_fallback() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let opts = GenOptions {
+            routing_mode: RoutingMode::Tun,
+            bypass_local_network: true,
+            local_networks: vec![local("Ethernet", false, "192.168.1.20", 24)],
+            split: crate::split::compile_split_rules(SplitMode::Include, &[]),
+            ..Default::default()
+        };
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let lan = rules.iter().position(|r| r["outbound"] == "lan-0").unwrap();
+        let fallback = rules
+            .iter()
+            .rposition(|r| r["inbound"] == "tun-in" && r["outbound"] == "direct")
+            .unwrap();
+        assert!(lan < fallback);
+        assert!(rules.iter().all(|r| r.get("ip_is_private").is_none()));
+    }
+
+    #[test]
+    fn xray_bypass_uses_detected_subnets_instead_of_geoip_private() {
+        let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
+        let off = generate_xray_config(&profile, &GenOptions::default()).unwrap();
+        assert!(
+            off["routing"]["rules"]
+                .to_string()
+                .contains("geoip:private")
+        );
+        let opts = GenOptions {
+            bypass_local_network: true,
+            local_networks: vec![local("Ethernet", false, "192.168.1.20", 24)],
+            ..Default::default()
+        };
+        let on = generate_xray_config(&profile, &opts).unwrap();
+        let text = on["routing"]["rules"].to_string();
+        assert!(!text.contains("geoip:private"));
+        assert!(text.contains("192.168.1.0/24"));
+        assert!(text.contains("fe80::/10"));
+    }
+
+    #[tokio::test]
+    async fn sing_box_accepts_bypass_configuration() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manager = crate::backend::CoreManager::discover(&root, std::env::temp_dir());
+        if manager.singbox_exe.is_none() {
+            eprintln!("sing-box not installed; skipping");
+            return;
+        }
+        let profile = parse_uri(&format!("vless://{UUID}@lan.test:443?security=tls#LAN")).unwrap();
+        let opts = GenOptions {
+            routing_mode: RoutingMode::Tun,
+            bypass_local_network: true,
+            local_networks: vec![
+                local_with_dns("Ethernet", "192.168.1.20", 24, "192.168.1.1"),
+                local("Wi-Fi", true, "10.10.0.8", 24),
+                local("Wi-Fi", true, "2001:db8:1:2::8", 64),
+            ],
+            ..Default::default()
+        };
+        let cfg = generate_singbox_config(&profile, &opts).unwrap();
+        manager
+            .validate(crate::backend::CoreKind::SingBox, &cfg)
+            .await
+            .unwrap();
     }
 }

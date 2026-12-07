@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod config_gen;
 pub mod latency;
+pub mod local_network;
 pub mod metrics;
 pub mod process;
 pub mod split;

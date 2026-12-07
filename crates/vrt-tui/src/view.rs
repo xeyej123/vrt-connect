@@ -993,6 +993,35 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
             data.empty = Some(Text::NoLogs);
         }
         Page::Settings => {
+            match &app.local_networks {
+                None => data
+                    .heading
+                    .push(Line::from(format!(" {}", t(Text::LocalNetworksFailed)))),
+                Some(networks) if networks.is_empty() => data
+                    .heading
+                    .push(Line::from(format!(" {}", t(Text::NoLocalNetworks)))),
+                Some(networks) => {
+                    data.heading
+                        .push(Line::from(format!(" {}", t(Text::LocalNetworks))));
+                    for network in networks.iter().take(3) {
+                        data.heading.push(Line::from(format!(
+                            "   {:<9} {:<39} {:<20} {}",
+                            t(if network.wireless {
+                                Text::WiFi
+                            } else {
+                                Text::Ethernet
+                            }),
+                            visible(&network.interface),
+                            network.address,
+                            network.cidr()
+                        )));
+                    }
+                    if networks.len() > 3 {
+                        data.heading
+                            .push(Line::from(format!("   +{}", networks.len() - 3)));
+                    }
+                }
+            }
             data.header = vec![t(Text::Settings), ""];
             data.widths = vec![C::Length(if compact { 18 } else { 24 }), C::Min(8)];
             for setting in Setting::ALL {
@@ -1006,7 +1035,9 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                     Cell::from(value),
                 ]));
             }
-            if app.session.is_some() {
+            if matches!(Setting::ALL.get(selected), Some(Setting::LocalBypass)) {
+                data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
+            } else if app.session.is_some() {
                 data.details = Some(format!(" {}", t(Text::Reconnect)));
             }
         }

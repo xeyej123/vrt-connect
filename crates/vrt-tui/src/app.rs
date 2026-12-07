@@ -14,6 +14,7 @@ use vrt_config::{
 };
 use vrt_core::{
     BackendError, CoreManager, RunningCore,
+    local_network::{self, LocalNetwork},
     metrics::{ConnectionSnapshot, MetricsClient, TrafficSnapshot, rates},
 };
 use vrt_network_windows::ProcessInfo;
@@ -147,6 +148,7 @@ pub enum Setting {
     Dns,
     Doh,
     Ipv6,
+    LocalBypass,
     Socks,
     Http,
     Mtu,
@@ -155,12 +157,13 @@ pub enum Setting {
     Flags,
 }
 impl Setting {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Core,
         Self::Mode,
         Self::Dns,
         Self::Doh,
         Self::Ipv6,
+        Self::LocalBypass,
         Self::Socks,
         Self::Http,
         Self::Mtu,
@@ -175,6 +178,7 @@ impl Setting {
             Self::Dns => Text::Dns,
             Self::Doh => Text::DohUrl,
             Self::Ipv6 => Text::Ipv6,
+            Self::LocalBypass => Text::LocalBypass,
             Self::Socks => Text::Socks,
             Self::Http => Text::Http,
             Self::Mtu => Text::Mtu,
@@ -284,6 +288,8 @@ pub struct App {
     pub profile_filter: Option<Protocol>,
     pub profile_search: String,
     pub(crate) split_domains: bool,
+    /// Connected local subnets shown on the Settings page; None when detection failed.
+    pub local_networks: Option<Vec<LocalNetwork>>,
     pub sort: Sort,
     pub latencies: HashMap<String, u64>,
     pub log_search: String,
@@ -342,6 +348,7 @@ impl App {
             profile_filter: None,
             profile_search: String::new(),
             split_domains: false,
+            local_networks: None,
             sort: Sort::Name,
             latencies: HashMap::new(),
             log_search: String::new(),
@@ -619,6 +626,9 @@ impl App {
     }
     pub fn set_page(&mut self, page: Page) {
         self.page = page;
+        if page == Page::Settings {
+            self.local_networks = local_network::detect().ok();
+        }
         self.normalize_selection();
     }
     pub fn normalize_selection(&mut self) {
@@ -755,6 +765,8 @@ impl App {
                 BackendError::Gen(vrt_core::GenError::DomainRules) => Text::InvalidDomain,
                 BackendError::Validation { .. } | BackendError::Gen(_) => Text::CoreRejected,
                 BackendError::InsecureProfile => Text::Insecure,
+                BackendError::LocalNetworks(_) => Text::LocalNetworksFailed,
+                BackendError::LocalBypassUnsupported => Text::LocalBypassUnsupported,
                 BackendError::Io(error) if tun => tun_error(&error),
                 _ if tun => Text::TunFailed,
                 _ => Text::StartFailed,

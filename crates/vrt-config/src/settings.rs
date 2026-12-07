@@ -153,6 +153,9 @@ pub struct AppSettings {
     /// Optional destination IPs for scoped Wintun routing.
     pub tun_route_targets: Vec<std::net::IpAddr>,
     pub ipv6: bool,
+    /// Send connected local subnets directly instead of through the VPN.
+    #[serde(default)]
+    pub bypass_local_network: bool,
     pub auto_reconnect: bool,
     pub subscription_update_interval_min: u32,
     pub latency_test_concurrency: usize,
@@ -195,6 +198,7 @@ impl Default for AppSettings {
             tun_mtu: 9000,
             tun_route_targets: Vec::new(),
             ipv6: true,
+            bypass_local_network: false,
             auto_reconnect: true,
             subscription_update_interval_min: 60,
             latency_test_concurrency: 8,
@@ -242,6 +246,7 @@ mod tests {
         assert_eq!(s.theme, "phosphor");
         assert_eq!(s.local_socks_port, 2080);
         assert_eq!(s.domain_routing, DomainRouting::default());
+        assert!(!s.bypass_local_network);
     }
 
     #[test]

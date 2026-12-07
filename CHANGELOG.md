@@ -4,6 +4,15 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.8] - Unreleased
+
+### Added
+
+- Bypass Local Network toggle in Settings with the detected networks listed on the same page: connected Ethernet and Wi-Fi subnets (real Windows prefixes for IPv4 and IPv6, no fixed ranges) go DIRECT while all other traffic, including unrelated private ranges, keeps using the VPN. With the toggle off, the previous `ip_is_private` behavior is preserved.
+- Per-interface DIRECT binding: subnets of each physical adapter leave through that adapter, so machines with simultaneous Ethernet and Wi-Fi reach both LANs; tunnel and virtual adapters are excluded by the Windows `HardwareInterface` flag.
+- Local DNS handling: `.local`, `.lan` and `home.arpa` resolve through the detected LAN resolver over the owning interface, and session-scoped WFP permits (exact resolver addresses, port 53, TCP/UDP only) allow direct router DNS without weakening the leak guard or permitting arbitrary DNS. Permits are soft filters and cannot bypass third-party WFP policy.
+- Tunnel sessions bake the detected scope at connect, end the session when a subnet or LAN resolver disappears, and fail explicitly against an installed service that predates the feature.
+
 ## [0.1.0-alpha.7] - Unreleased
 
 - Render 249 country and territory images in Profiles and Dashboard through Sixel, with automatic ISO-code fallback. Keep one row per server and preserve provider grouping, search and sorting.

@@ -14,7 +14,7 @@ pub mod routes;
 #[cfg(windows)]
 pub mod service;
 
-pub use adapters::{AdapterInfo, AdapterKind, list_adapters};
+pub use adapters::{AdapterInfo, AdapterKind, UnicastAddress, list_adapters};
 pub use dns::system_dns_servers;
 pub use process::{ProcessInfo, find_processes_by_name, list_processes, process_path};
 pub use routes::{Ipv4Route, default_route_interface, list_ipv4_routes};

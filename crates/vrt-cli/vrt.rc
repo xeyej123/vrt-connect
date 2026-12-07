@@ -1,8 +1,8 @@
 1 ICON "..\\..\\assets\\vrt.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,7
-PRODUCTVERSION 0,1,0,7
+FILEVERSION 0,1,0,8
+PRODUCTVERSION 0,1,0,8
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -15,12 +15,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vector Runtime Technologies"
             VALUE "FileDescription", "VRT Connect"
-            VALUE "FileVersion", "0.1.0-alpha.7"
+            VALUE "FileVersion", "0.1.0-alpha.8"
             VALUE "InternalName", "vrt"
             VALUE "LegalCopyright", "Copyright (C) 2026 Vector Runtime Technologies"
             VALUE "OriginalFilename", "vrt.exe"
             VALUE "ProductName", "VRT Connect"
-            VALUE "ProductVersion", "0.1.0-alpha.7"
+            VALUE "ProductVersion", "0.1.0-alpha.8"
             VALUE "Comments", "BEYOND THE INTERFACE"
         END
     END

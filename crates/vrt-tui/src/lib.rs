@@ -356,6 +356,48 @@ mod tests {
     }
 
     #[test]
+    fn local_bypass_toggle_persists_and_lists_detected_networks() {
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Settings);
+        app.local_networks = Some(vrt_core::local_network::derive(&[
+            vrt_core::local_network::LocalAddress {
+                interface: "Ethernet".into(),
+                wireless: false,
+                address: "192.168.50.23".parse().unwrap(),
+                prefix_len: 24,
+                dns_servers: Vec::new(),
+            },
+            vrt_core::local_network::LocalAddress {
+                interface: "Wi-Fi".into(),
+                wireless: true,
+                address: "10.20.0.8".parse().unwrap(),
+                prefix_len: 16,
+                dns_servers: Vec::new(),
+            },
+        ]));
+        let row = Setting::ALL
+            .iter()
+            .position(|setting| matches!(setting, Setting::LocalBypass))
+            .unwrap();
+        app.tables[Page::Settings.index()].select(Some(row));
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.settings.bypass_local_network);
+        assert!(storage.load_settings().unwrap().bypass_local_network);
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("Bypass Local Network"), "{screen}");
+        assert!(screen.contains("192.168.50.0/24"), "{screen}");
+        assert!(screen.contains("10.20.0.0/16"), "{screen}");
+        assert!(
+            screen.contains("Ethernet") && screen.contains("Wi-Fi"),
+            "{screen}"
+        );
+        assert!(screen.contains("Detected subnets go DIRECT"), "{screen}");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!storage.load_settings().unwrap().bypass_local_network);
+    }
+
+    #[test]
     fn seven_screens_render_with_localization_and_masked_input() {
         let scratch = Scratch::create();
         let (mut app, _) = fixture(&scratch);

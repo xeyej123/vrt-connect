@@ -7,7 +7,7 @@
 Откройте обычный PowerShell и проверьте локальный установщик.
 
 ```powershell
-Set-Location 'C:\Users\User\vrt-connect'
+Set-Location '<repo-clone-path>'
 $dist = Resolve-Path '.\target\alpha7\dist-fixed\installer'
 $setup = Join-Path $dist 'VRT-Connect-Setup-x64.exe'
 $expected = ((Get-Content (Join-Path $dist 'SHA256SUMS.txt') -TotalCount 1) -split '\s+')[0]
@@ -19,10 +19,10 @@ if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
 ## Резервная копия и установка
 
 1. В alpha.6 нажмите Disconnect, дождитесь статуса отключения и закройте клиент обычным способом. Службу вручную останавливать не нужно.
-2. Откройте PowerShell 7.4 или новее от администратора под той же учётной записью. Если используется нестандартный каталог данных, передайте его через `-DataDir`. При UAC с другой учётной записью укажите фактический каталог данных пользователя VRT, например `C:\Users\User\AppData\Local\VRT\VRTConnect\data`.
+2. Откройте PowerShell 7.4 или новее от администратора под той же учётной записью. Если используется нестандартный каталог данных, передайте его через `-DataDir`. При UAC с другой учётной записью укажите фактический каталог данных пользователя VRT, например `%LOCALAPPDATA%\VRT\VRTConnect\data`.
 
    ```powershell
-   Set-Location 'C:\Users\User\vrt-connect'
+   Set-Location '<repo-clone-path>'
    .\scripts\Protect-VrtUpgrade.ps1 -Action Backup -BackupId before-alpha7
    ```
 
@@ -47,7 +47,7 @@ if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
 Отключите туннель и закройте клиент штатно. В PowerShell 7.4 или новее от администратора выполните команду с тем же идентификатором снимка.
 
 ```powershell
-Set-Location 'C:\Users\User\vrt-connect'
+Set-Location '<repo-clone-path>'
 .\scripts\Protect-VrtUpgrade.ps1 -Action Rollback -BackupId before-alpha7
 ```
 
