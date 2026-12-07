@@ -75,7 +75,7 @@ fn convert(ob: &Value) -> Result<ServerProfile, String> {
         tls: TlsParams::default(),
         reality: None,
         subscription_id: None,
-        country_hint: None,
+        country_hint: crate::detect::provider_country(ob),
         favorite: false,
     };
 

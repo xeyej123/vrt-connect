@@ -36,8 +36,18 @@ pub enum Target {
 }
 
 #[derive(Default)]
-pub struct Hits(Vec<(Rect, Target)>);
+pub struct Hits(Vec<(Rect, Target)>, pub(crate) Vec<flags::Placement>);
 impl Hits {
+    fn add_flag(&mut self, frame: &mut Frame<'_>, x: u16, y: u16, code: &'static str) {
+        if let Some(cell) = frame.buffer_mut().cell((x, y)) {
+            let style = Style::new()
+                .fg(cell.fg)
+                .bg(cell.bg)
+                .add_modifier(cell.modifier);
+            self.1.push(flags::Placement { x, y, code, style });
+        }
+    }
+
     fn add(&mut self, region: Rect, hit: Target) {
         if !region.is_empty() {
             self.0.push((region, hit));
@@ -254,23 +264,40 @@ fn tab_nav(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut H
 }
 
 fn footer_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, tall: bool) {
+    const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
     let message = app.notice.map_or_else(
         || Line::styled(app.t(Text::GlobalKeys), c.label()),
         |(level, message)| Line::styled(app.t(message), Style::default().fg(c.level(level))),
     );
-    let mut lines = vec![
-        Line::styled(app.t(app.page.keys()), Style::default().fg(c.accent)),
-        message,
-    ];
-    if tall {
-        let extra = if app.notice.is_some() {
-            app.t(Text::GlobalKeys).to_owned()
+    let line = |y| Rect::new(area.x, y, area.width, 1);
+    frame.render_widget(
+        Paragraph::new(app.t(if app.page == Page::Split && app.split_domains {
+            Text::DomainKeys
         } else {
-            format!("v{}", env!("CARGO_PKG_VERSION"))
-        };
-        lines.push(Line::styled(extra, c.label()));
+            app.page.keys()
+        }))
+        .style(Style::default().fg(c.accent)),
+        line(area.y),
+    );
+    let [left, version] = Layout::horizontal([C::Min(0), C::Length(VERSION.len() as u16 + 2)])
+        .areas(line(area.bottom() - 1));
+    if tall {
+        frame.render_widget(Paragraph::new(message), line(area.y + 1));
+        if app.notice.is_some() {
+            frame.render_widget(
+                Paragraph::new(app.t(Text::GlobalKeys)).style(c.label()),
+                left,
+            );
+        }
+    } else {
+        frame.render_widget(Paragraph::new(message), left);
     }
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(
+        Paragraph::new(format!("{VERSION} "))
+            .style(c.label())
+            .alignment(Alignment::Right),
+        version,
+    );
 }
 
 fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut Hits) {
@@ -283,8 +310,7 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
     .areas(area);
     let [about, control] =
         Layout::horizontal([C::Min(1), C::Length(if wide { 19 } else { 15 })]).areas(summary);
-    let [flag_area, about] =
-        Layout::horizontal([C::Length(flags::width(app.flag_style)), C::Min(1)]).areas(about);
+    let [flag_area, about] = Layout::horizontal([C::Length(flags::COLUMN), C::Min(1)]).areas(about);
     let active = app.session.as_ref();
     let profile = active
         .map(|session| &session.profile)
@@ -294,17 +320,20 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.t(Text::Na).into());
     let country = profile.and_then(|p| flags::country_code(p.country_hint.as_deref(), &p.name));
+    let flag_style = app.rendered_flag_style();
     frame.render_widget(
         Paragraph::new(profile.map_or_else(Vec::new, |_| {
-            flags::lines(
-                app.flag_style,
-                country,
-                c.muted,
-                c.base.bg.unwrap_or(Color::Reset),
-            )
+            vec![flags::line(flag_style, country, c.muted)]
         })),
         flag_area,
     );
+    if flag_style == flags::FlagStyle::Image
+        && flag_area.width == flags::COLUMN
+        && !flag_area.is_empty()
+        && let Some(code) = country
+    {
+        hits.add_flag(frame, flag_area.x, flag_area.y, code);
+    }
     let protocol = profile
         .map(|p| p.protocol.as_str())
         .unwrap_or_else(|| app.t(Text::Na));
@@ -497,18 +526,20 @@ struct Data {
     header: Vec<&'static str>,
     widths: Vec<C>,
     rows: Vec<Row<'static>>,
-    row_heights: Vec<u16>,
-    row_targets: Option<Vec<Target>>,
+    row_targets: Option<Vec<(Target, Option<&'static str>)>>,
+    first_profile_row: usize,
     empty: Option<Text>,
     details: Option<String>,
 }
 
 fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
-    app.normalize_selection();
-    let mut data = page_data(app, area.width, c);
+    if app.page != Page::Profiles {
+        app.normalize_selection();
+    }
+    let mut data = page_data(app, area, c);
     let has_details = data.details.is_some() && area.height >= 5;
     let [heading, table, details] = Layout::vertical([
-        C::Length(if data.heading.is_empty() { 0 } else { 1 }),
+        C::Length((data.heading.len() as u16).min(area.height.saturating_sub(2))),
         C::Min(0),
         C::Length(u16::from(has_details)),
     ])
@@ -517,6 +548,9 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
         frame.render_widget(Paragraph::new(data.heading).style(c.label()), heading);
     }
     if data.rows.is_empty() {
+        if app.page == Page::Profiles {
+            app.tables[Page::Profiles.index()].select(None);
+        }
         frame.render_widget(
             Paragraph::new(app.t(data.empty.unwrap_or(Text::NoMatches)))
                 .style(c.label())
@@ -526,8 +560,21 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
     } else {
         let count = data.rows.len();
         let row_targets = data.row_targets.take();
-        let row_heights = data.row_heights.clone();
         let state = &mut app.tables[app.page.index()];
+        let mut local = TableState::default();
+        let state = if row_targets.is_some() {
+            let first = data.first_profile_row;
+            let selected = state
+                .selected()
+                .unwrap_or(first)
+                .clamp(first, first + count - 1);
+            *state.offset_mut() = first;
+            state.select(Some(selected));
+            local.select(Some(selected - first));
+            &mut local
+        } else {
+            state
+        };
         render_table(
             frame,
             table,
@@ -535,12 +582,23 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
                 header: data.header,
                 widths: data.widths,
                 rows: data.rows,
+                highlight: if row_targets.is_some() {
+                    Style::default()
+                } else {
+                    c.select()
+                },
             },
             c,
             state,
         );
         if let Some(targets) = row_targets {
-            table_hits_custom(hits, table, state.offset(), &row_heights, &targets);
+            for (y, (target, country)) in (1..table.height).zip(targets) {
+                hits.add(Rect::new(table.x, table.y + y, table.width, 1), target);
+                if let Some(country) = country {
+                    // The table's one-cell selection gutter precedes the flag column.
+                    hits.add_flag(frame, table.x + 1, table.y + y, country);
+                }
+            }
         } else {
             table_hits(hits, table, state.offset(), count, false);
         }
@@ -550,22 +608,25 @@ fn data_page(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: 
     }
 }
 
-fn page_data(app: &App, width: u16, c: Colors) -> Data {
+fn page_data(app: &App, area: Rect, c: Colors) -> Data {
     let t = |text| app.t(text);
-    let selected = app.tables[app.page.index()].selected().unwrap_or(0);
+    let state = &app.tables[app.page.index()];
+    let selected = state.selected().unwrap_or(0);
+    let width = area.width;
     let compact = width < 77;
     let mut data = Data {
         heading: Vec::new(),
         header: Vec::new(),
         widths: Vec::new(),
         rows: Vec::new(),
-        row_heights: Vec::new(),
         row_targets: None,
+        first_profile_row: 0,
         empty: None,
         details: None,
     };
     match app.page {
         Page::Profiles => {
+            let flag_style = app.rendered_flag_style();
             let filter = app
                 .profile_filter
                 .map(|protocol| protocol.as_str())
@@ -579,24 +640,44 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                 t(Text::Sort),
                 t(app.sort.title()),
                 if cfg!(feature = "terminal-preview") {
-                    format!("   Flags {}", app.flag_style.label())
+                    let style = app.rendered_flag_style();
+                    if style == app.flag_style {
+                        format!("   Flags {}", style.label())
+                    } else {
+                        format!("   Flags {}/{}", app.flag_style.label(), style.label())
+                    }
                 } else {
                     String::new()
                 }
             ))];
             data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
             data.widths = vec![
-                C::Length(flags::width(app.flag_style)),
+                C::Length(flags::COLUMN),
                 C::Min(8),
                 C::Length(if compact { 10 } else { 14 }),
                 C::Length(if compact { 8 } else { 16 }),
             ];
             let active = app.selected_profile().map(|p| p.dedup_key());
             let groups = app.profile_groups();
-            let rows = app.profile_rows();
-            data.row_targets = Some(Vec::with_capacity(rows.len()));
-            data.row_heights = Vec::with_capacity(rows.len());
-            for (row, item) in rows.into_iter().enumerate() {
+            let rows = App::rows_for_groups(&groups);
+            let selected = selected.min(rows.len().saturating_sub(1));
+            let capacity =
+                usize::from(area.height.saturating_sub(2 + u16::from(area.height >= 5))).max(1);
+            // Convert only visible rows to Ratatui cells. Mouse targets keep global indexes.
+            let first = state
+                .offset()
+                .min(selected)
+                .max((selected + 1).saturating_sub(capacity))
+                .min(rows.len().saturating_sub(capacity));
+            data.first_profile_row = first;
+            data.row_targets = Some(Vec::with_capacity(capacity));
+            for (row, item) in rows.into_iter().enumerate().skip(first).take(capacity) {
+                // Apply selection before rendering cells so the flag retains its own colors.
+                let row_style = if row == selected {
+                    c.select()
+                } else {
+                    Style::default()
+                };
                 match item {
                     ProfileRow::Group(group_index) => {
                         let group = &groups[group_index];
@@ -623,13 +704,13 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                                 Cell::from(""),
                                 Cell::from(""),
                             ])
-                            .height(1),
+                            .height(1)
+                            .style(row_style),
                         );
-                        data.row_heights.push(1);
                         data.row_targets
                             .as_mut()
                             .expect("profile targets")
-                            .push(Target::Group(group_index));
+                            .push((Target::Group(group_index), None));
                     }
                     ProfileRow::Server(index) => {
                         let p = &app.profiles[index];
@@ -654,29 +735,24 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
                         let country = flags::country_code(p.country_hint.as_deref(), &p.name);
                         let name = flags::strip_emoji_flag(&p.name);
                         let name = if name.trim().is_empty() {
-                            visible(&p.name)
+                            country.unwrap_or_else(|| t(Text::Na)).to_owned()
                         } else {
                             visible(&name)
                         };
                         data.rows.push(
                             Row::new(vec![
-                                Cell::from(ratatui::text::Text::from(flags::lines(
-                                    app.flag_style,
-                                    country,
-                                    c.muted,
-                                    c.base.bg.unwrap_or(Color::Reset),
-                                ))),
+                                Cell::from(flags::line(flag_style, country, c.muted)),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),
                                 Cell::from(latency),
                             ])
-                            .height(flags::row_height(app.flag_style)),
+                            .height(1)
+                            .style(row_style),
                         );
-                        data.row_heights.push(flags::row_height(app.flag_style));
-                        data.row_targets
-                            .as_mut()
-                            .expect("profile targets")
-                            .push(Target::Row(row));
+                        data.row_targets.as_mut().expect("profile targets").push((
+                            Target::Row(row),
+                            country.filter(|_| flag_style == flags::FlagStyle::Image),
+                        ));
                     }
                 }
             }
@@ -745,15 +821,52 @@ fn page_data(app: &App, width: u16, c: Colors) -> Data {
             data.empty = Some(Text::NoSubscriptions);
         }
         Page::Split => {
-            data.heading = vec![Line::from(format!(
+            let policy = &app.settings.domain_routing;
+            let state = |enabled| t(if enabled { Text::On } else { Text::Off });
+            data.heading = vec![
+                Line::from(format!(
+                    " B {} [{}]",
+                    t(Text::RussianBypass),
+                    state(policy.enabled)
+                )),
+                Line::from(format!(
+                    " G GeoIP [{}]  O GeoSite [{}]  V {}",
+                    state(policy.geoip_ru),
+                    state(policy.geosite_ru),
+                    t(if app.split_domains {
+                        Text::Application
+                    } else {
+                        Text::DomainRules
+                    })
+                )),
+            ];
+            if app.split_domains {
+                data.header = vec![t(Text::DomainSuffix), t(Text::Route)];
+                data.widths = vec![C::Min(8), C::Length(9)];
+                data.rows = policy
+                    .exceptions
+                    .iter()
+                    .map(|rule| {
+                        Row::new([
+                            Cell::from(visible(&rule.suffix)),
+                            Cell::from(app::action_name(rule.action)),
+                        ])
+                    })
+                    .collect();
+                data.empty = Some(Text::NoDomainRules);
+                return data;
+            }
+            data.heading.push(Line::from(format!(
                 " {}   ·   {}",
-                t(if app.settings.split_mode == SplitMode::Exclude {
+                t(if policy.enabled {
+                    Text::DomainDefault
+                } else if app.settings.split_mode == SplitMode::Exclude {
                     Text::Exclude
                 } else {
                     Text::Include
                 }),
                 t(Text::ChildNote)
-            ))];
+            )));
             data.header = vec![t(Text::Application), t(Text::Route), t(Text::Enabled)];
             data.widths = vec![
                 C::Min(8),
@@ -906,6 +1019,7 @@ struct TableSpec {
     header: Vec<&'static str>,
     widths: Vec<C>,
     rows: Vec<Row<'static>>,
+    highlight: Style,
 }
 fn render_table(
     frame: &mut Frame<'_>,
@@ -921,7 +1035,7 @@ fn render_table(
     let table = Table::new(data.rows, data.widths)
         .header(header)
         .column_spacing(1)
-        .row_highlight_style(c.select())
+        .row_highlight_style(data.highlight)
         .highlight_symbol("▏");
     frame.render_stateful_widget(table, area, state);
 }
@@ -942,27 +1056,6 @@ fn table_hits(hits: &mut Hits, area: Rect, offset: usize, count: usize, modal: b
     }
 }
 
-fn table_hits_custom(
-    hits: &mut Hits,
-    area: Rect,
-    offset: usize,
-    heights: &[u16],
-    targets: &[Target],
-) {
-    let mut y = area.y.saturating_add(1);
-    for (height, target) in heights.iter().zip(targets).skip(offset) {
-        if y >= area.bottom() {
-            break;
-        }
-        let visible = (*height).min(area.bottom().saturating_sub(y));
-        if visible == 0 {
-            break;
-        }
-        hits.add(Rect::new(area.x, y, area.width, visible), *target);
-        y = y.saturating_add(*height);
-    }
-}
-
 fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut Hits) {
     let lang = app.settings.language;
     let t = |text| crate::i18n::get(lang, text);
@@ -977,6 +1070,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                 InputKind::Subscription => Text::AddUrl,
                 InputKind::Rename(_) => Text::RenameSub,
                 InputKind::Search(_) => Text::Search,
+                InputKind::DomainRule(_) => Text::DomainSuffix,
                 InputKind::Setting(setting) => setting.title(),
             },
             7,
@@ -1028,6 +1122,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         Dialog::Confirm(confirm) => {
             let message = match confirm {
                 Confirm::RemoveRule(_) => Text::DeleteRule,
+                Confirm::RemoveDomainRule(_) => Text::DeleteDomain,
                 Confirm::RemoveSubscription(_) => Text::DeleteSub,
                 Confirm::Quit => Text::QuitConfirm,
             };
@@ -1160,6 +1255,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                             header: vec![t(Text::Name)],
                             widths: vec![C::Min(1)],
                             rows,
+                            highlight: c.select(),
                         },
                         c,
                         table,
@@ -1196,6 +1292,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                             header: vec!["PID", t(Text::Application), t(Text::Path)],
                             widths: vec![C::Length(7), C::Percentage(27), C::Min(10)],
                             rows,
+                            highlight: c.select(),
                         },
                         c,
                         table,

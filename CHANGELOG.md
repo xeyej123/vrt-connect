@@ -4,6 +4,15 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [0.1.0-alpha.7] - Unreleased
+
+- Render 249 country and territory images in Profiles and Dashboard through Sixel, with automatic ISO-code fallback. Keep one row per server and preserve provider grouping, search and sorting.
+- Erase stale images, update text and paint new images in one synchronized frame. Cache prepared images per terminal cell size.
+- Show the version in the footer, including in compact layouts and while a notification is visible.
+- Open the installed shortcuts in a separate ConHost window with the VRT title and icon. Windows Terminal is available through the optional launcher.
+- Extend the offline preview to cover Dashboard and Profiles with the same 629 test profiles.
+- Add the Bypass Russian Domains split preset, independent GeoIP and GeoSite options, and domain suffix exceptions for both cores. Route application DNS through the VPN while the preset is active.
+
 ## [0.1.0-alpha.6] - 2026-11-29
 
 ### Added

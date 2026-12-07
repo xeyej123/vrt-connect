@@ -44,10 +44,28 @@ impl<B: Backend> Screen<B> {
         Ok(Rect::new(0, 0, size.width, size.height))
     }
 
+    #[cfg(test)]
     pub(crate) fn paint<T>(
         &mut self,
         dirty: bool,
-        render: impl FnOnce(&mut Frame<'_>) -> T,
+        render: impl FnOnce(&mut Frame<'_>, bool) -> io::Result<T>,
+    ) -> io::Result<Option<(T, bool)>> {
+        self.paint_with(
+            dirty,
+            false,
+            &mut (),
+            |_, frame, rebuilt| render(frame, rebuilt),
+            |_, _, _| Ok(()),
+        )
+    }
+
+    pub(crate) fn paint_with<T, L>(
+        &mut self,
+        dirty: bool,
+        graphics: bool,
+        layer: &mut L,
+        render: impl FnOnce(&mut L, &mut Frame<'_>, bool) -> io::Result<T>,
+        finish: impl FnOnce(&mut L, &T, &mut B) -> io::Result<()>,
     ) -> io::Result<Option<(T, bool)>> {
         let area = self.actual_area()?;
         if area.is_empty() {
@@ -59,7 +77,8 @@ impl<B: Backend> Screen<B> {
         if !rebuilt && !dirty {
             return Ok(None);
         }
-        if rebuilt {
+        let synchronized = rebuilt || graphics;
+        if synchronized {
             (self.synchronize)(self.terminal.backend_mut(), true)?;
         }
         let result = (|| -> io::Result<_> {
@@ -69,18 +88,28 @@ impl<B: Backend> Screen<B> {
                 self.terminal.resize(area)?;
             }
             let mut result = None;
-            let frame = self.terminal.draw(|frame| result = Some(render(frame)))?;
+            let frame = self.terminal.try_draw(|frame| -> io::Result<()> {
+                // Ratatui can observe a second resize between our size query and its draw.
+                let geometry_changed = rebuilt || frame.area() != area;
+                result = Some(render(layer, frame, geometry_changed)?);
+                Ok(())
+            })?;
             self.area = Some(frame.area);
+            self.invalidated = self.area != Some(self.actual_area()?);
+            if !self.invalidated
+                && let Some(frame) = &result
+            {
+                finish(layer, frame, self.terminal.backend_mut())?;
+            }
             Ok(result.map(|result| (result, rebuilt || previous_area != self.area)))
         })();
-        let end = if rebuilt {
+        let end = if synchronized {
             (self.synchronize)(self.terminal.backend_mut(), false)
         } else {
             Ok(())
         };
         let result = result?;
         end?;
-        self.invalidated = self.area != Some(self.actual_area()?);
         Ok(result)
     }
 
@@ -100,6 +129,37 @@ mod tests {
     use ratatui::{backend::TestBackend, widgets::Paragraph};
 
     #[test]
+    fn text_and_images_are_one_synchronized_frame() {
+        thread_local! { static ORDER: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) }; }
+        let mut screen = Screen::new(Terminal::new(TestBackend::new(60, 20)).unwrap())
+            .with_synchronization(|_, begin| {
+                ORDER.with_borrow_mut(|order| order.push(if begin { "begin" } else { "end" }));
+                Ok(())
+            });
+        for _ in 0..2 {
+            screen
+                .paint_with(
+                    true,
+                    true,
+                    &mut (),
+                    |_, frame, _| {
+                        ORDER.with_borrow_mut(|order| order.push("erase"));
+                        frame.render_widget(Paragraph::new("text"), frame.area());
+                        Ok(())
+                    },
+                    |_, _, backend| {
+                        assert_eq!(backend.buffer()[(0, 0)].symbol(), "t");
+                        ORDER.with_borrow_mut(|order| order.push("images"));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+        ORDER
+            .with_borrow(|order| assert_eq!(*order, ["begin", "erase", "images", "end"].repeat(2)));
+    }
+
+    #[test]
     fn resize_returning_to_the_same_size_requires_host_invalidation() {
         let draw = |frame: &mut Frame<'_>| {
             let area = frame.area();
@@ -109,7 +169,11 @@ mod tests {
             );
         };
         let mut screen = Screen::new(Terminal::new(TestBackend::new(60, 20)).unwrap());
-        screen.paint(true, draw).unwrap();
+        let paint = |frame: &mut Frame<'_>, _| {
+            draw(frame);
+            Ok(())
+        };
+        screen.paint(true, paint).unwrap();
         let expected = screen.terminal_mut().backend().buffer().clone();
         let backend = screen.terminal_mut().backend_mut();
         backend.resize(40, 15);
@@ -120,9 +184,9 @@ mod tests {
         assert_ne!(screen.terminal_mut().backend().buffer(), &expected);
         screen.invalidate();
         assert!(!screen.geometry_matches().unwrap());
-        assert!(screen.paint(false, draw).unwrap().is_some());
+        assert!(screen.paint(false, paint).unwrap().is_some());
         assert_eq!(screen.terminal_mut().backend().buffer(), &expected);
         assert!(screen.geometry_matches().unwrap());
-        assert!(screen.paint(false, draw).unwrap().is_none());
+        assert!(screen.paint(false, paint).unwrap().is_none());
     }
 }

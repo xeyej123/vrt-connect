@@ -14,14 +14,25 @@ use vrt_config::{Language, RouteAction, SplitRule};
 use vrt_core::metrics::{ConnectionSnapshot, TrafficSnapshot};
 use vrt_subscriptions::Subscription;
 
-pub async fn run(idle_redraw: bool) -> io::Result<()> {
+pub async fn run(idle_redraw: bool, gallery: bool, full: bool) -> io::Result<()> {
     let scratch = Scratch::create()?;
-    let mut app = fixture(&scratch.0).map_err(io::Error::other)?;
+    let mut app = build_fixture(&scratch.0, gallery || full).map_err(io::Error::other)?;
+    if gallery {
+        app.set_page(Page::Profiles);
+    }
     execute!(
         io::stdout(),
-        crossterm::terminal::SetTitle("VRT Connect - Offline preview")
+        crossterm::terminal::SetTitle(concat!(
+            "VRT Connect — BEYOND THE INTERFACE | Offline preview v",
+            env!("CARGO_PKG_VERSION")
+        ))
     )?;
-    run_screen(&mut app, handle_preview, async move |_| idle_redraw).await
+    run_screen(
+        &mut app,
+        |app, hits, event, _| handle_preview(app, hits, event, full),
+        async move |_| idle_redraw,
+    )
+    .await
 }
 
 struct Scratch(PathBuf);
@@ -61,26 +72,76 @@ fn seed_provider(
     Ok(())
 }
 
+#[cfg(test)]
 fn fixture(root: &std::path::Path) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
+    build_fixture(root, false)
+}
+
+fn build_fixture(
+    root: &std::path::Path,
+    large: bool,
+) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
     let storage = Storage::open_at(root.into())?;
     let directory = storage.subscriptions_dir();
-    seed_provider(
-        &directory,
-        "Velvet VPN",
-        "socks://127.0.0.1:1101#🇯🇵 Tokyo\nsocks://127.0.0.1:1102#🇷🇺 Moscow\nsocks://127.0.0.1:1103#🇳🇱 Amsterdam\nsocks://127.0.0.1:1104#🇺🇦 Kyiv",
-    )?;
-    seed_provider(
-        &directory,
-        "Quattro VPN",
-        "socks://127.0.0.1:1201#🇩🇪 Frankfurt\nsocks://127.0.0.1:1202#🇺🇸 New York",
-    )?;
-    seed_provider(
-        &directory,
-        "Aurora Labs",
-        "socks://127.0.0.1:1301#🇫🇮 Helsinki",
-    )?;
+    if large {
+        let countries = vrt_protocols::country::all();
+        let samples = [
+            "RU", "UA", "FR", "DE", "JP", "GB", "CH", "TZ", "TG", "TT", "TN", "TM", "UG", "UZ",
+            "UY", "FJ", "TD", "CL",
+        ];
+        for (title, count, base) in [("Quattro VPN", 590, 2000), ("Velvet VPN", 39, 4000)] {
+            let mut lines = String::new();
+            use std::fmt::Write;
+            for i in 0..count {
+                let country = if let Some(code) = samples.get(i) {
+                    vrt_protocols::country::by_code(code).unwrap()
+                } else {
+                    &countries[(i - samples.len()) % countries.len()]
+                };
+                let name = if i % 2 == 0 {
+                    country.english
+                } else {
+                    country.russian
+                };
+                let tag = if i % 5 == 0 {
+                    country
+                        .code
+                        .bytes()
+                        .map(|byte| char::from_u32(0x1f1e6 + u32::from(byte - b'A')).unwrap())
+                        .collect::<String>()
+                } else {
+                    format!("[{}]", country.code)
+                };
+                writeln!(
+                    lines,
+                    "socks://127.0.0.1:{}#{i:03} {name} {tag} · Test",
+                    base + i
+                )
+                .unwrap();
+            }
+            seed_provider(&directory, title, &lines)?;
+        }
+    } else {
+        seed_provider(
+            &directory,
+            "Velvet VPN",
+            "socks://127.0.0.1:1101#🇯🇵 Tokyo\nsocks://127.0.0.1:1102#🇷🇺 Moscow\nsocks://127.0.0.1:1103#🇳🇱 Amsterdam\nsocks://127.0.0.1:1104#🇺🇦 Kyiv",
+        )?;
+        seed_provider(
+            &directory,
+            "Quattro VPN",
+            "socks://127.0.0.1:1201#🇩🇪 Frankfurt\nsocks://127.0.0.1:1202#🇺🇸 New York",
+        )?;
+        seed_provider(
+            &directory,
+            "Aurora Labs",
+            "socks://127.0.0.1:1301#🇫🇮 Helsinki",
+        )?;
+    }
     let mut store = SubscriptionStore::open(&directory)?;
-    store.import_text("Manual entries", "socks://127.0.0.1:9#Manual node")?;
+    if !large {
+        store.import_text("Manual entries", "socks://127.0.0.1:9#Manual node")?;
+    }
     let settings = AppSettings {
         split_rules: vec![SplitRule {
             path: long_path(),
@@ -93,22 +154,24 @@ fn fixture(root: &std::path::Path) -> Result<App, Box<dyn std::error::Error + Se
     };
     let manager = CoreManager::new(None, None, storage.state_dir());
     let mut app = App::new(manager, settings, store, storage);
-    let template = app.profiles[0].clone();
-    for (i, name) in [
-        "🇯🇵 東京 · Сервер 👩🏽‍💻",
-        "🇷🇺 Москва · VPN ✈️ e\u{301}",
-        "🎮 🇺🇸 Wide preview · VRT",
-        "⠿ Край строки · extremely long preview name",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut profile = template.clone();
-        profile.port += i as u16;
-        profile.name = name.repeat(6);
-        app.profiles.push(profile);
+    if !large {
+        let template = app.profiles[0].clone();
+        for (i, name) in [
+            "🇯🇵 東京 · Сервер 👩🏽‍💻",
+            "🇷🇺 Москва · VPN ✈️ e\u{301}",
+            "🎮 🇺🇸 Wide preview · VRT",
+            "⠿ Край строки · extremely long preview name",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut profile = template.clone();
+            profile.port += i as u16;
+            profile.name = name.repeat(6);
+            app.profiles.push(profile);
+        }
+        app.profiles.remove(0);
     }
-    app.profiles.remove(0);
     app.normalize_selection();
     app.history
         .extend((0..60).map(|i| ((i % 13) as f64 * 617.0, (i % 23) as f64 * 729.0)));
@@ -187,9 +250,52 @@ fn preview_dialog(ch: char) -> Option<Dialog> {
     }
 }
 
-fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bool {
+fn handle_preview(app: &mut App, hits: &Hits, event: Event, full: bool) -> bool {
+    if full
+        && matches!(
+            app.dialog,
+            Some(Dialog::Input {
+                kind: InputKind::Search(_) | InputKind::DomainRule(_),
+                ..
+            })
+        )
+    {
+        return match event {
+            Event::Key(key)
+                if key.kind != KeyEventKind::Release
+                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                app.key(key);
+                true
+            }
+            Event::Paste(text) => {
+                app.paste(&text);
+                true
+            }
+            _ => false,
+        };
+    }
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+            KeyCode::Enter | KeyCode::Esc
+                if full
+                    && matches!(
+                        app.dialog,
+                        Some(Dialog::Confirm(Confirm::RemoveDomainRule(_)))
+                    ) =>
+            {
+                app.key(key)
+            }
+            KeyCode::Char('b' | 'g' | 'o' | 'v')
+                if full && app.page == Page::Split && app.dialog.is_none() =>
+            {
+                app.key(key)
+            }
+            KeyCode::Char('i' | 'e' | ' ') | KeyCode::Enter | KeyCode::Delete
+                if full && app.page == Page::Split && app.split_domains && app.dialog.is_none() =>
+            {
+                app.key(key)
+            }
             KeyCode::Char('q') => app.quit = true,
             KeyCode::Esc => app.dialog = None,
             KeyCode::F(1) => app.dialog = Some(Dialog::Help),
@@ -214,8 +320,25 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, _: &mut Click) -> bo
             }
             KeyCode::Up => app.move_row(-1),
             KeyCode::Down => app.move_row(1),
+            KeyCode::PageUp => app.move_row(-12),
+            KeyCode::PageDown => app.move_row(12),
+            KeyCode::Home => app.move_row(isize::MIN),
+            KeyCode::End => app.move_row(isize::MAX),
             KeyCode::Char(' ') => app.toggle_selected_group(),
             KeyCode::Char('g') => app.cycle_flag_style(),
+            KeyCode::Char('/' | 's' | 'f')
+                if full && app.page == Page::Profiles && app.dialog.is_none() =>
+            {
+                app.key(key)
+            }
+            KeyCode::Enter if full && app.page == Page::Profiles && app.dialog.is_none() => {
+                if let Some(app::ProfileRow::Server(index)) = app.tables[Page::Profiles.index()]
+                    .selected()
+                    .and_then(|row| app.profile_rows().get(row).copied())
+                {
+                    app.settings.active_profile = Some(app.profiles[index].dedup_key());
+                }
+            }
             KeyCode::Char(ch) => match preview_dialog(ch) {
                 Some(dialog) => app.dialog = Some(dialog),
                 None => return false,
@@ -336,15 +459,15 @@ mod tests {
     async fn flag_style_keyboard_and_settings_persist_across_restart() {
         let scratch = Scratch::create().unwrap();
         let mut app = fixture(&scratch.0).unwrap();
-        assert_eq!(app.flag_style, FlagStyle::Half);
+        assert_eq!(app.flag_style, FlagStyle::Image);
         app.set_page(Page::Profiles);
         app.key(crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('g'),
             crossterm::event::KeyModifiers::NONE,
         ));
-        assert_eq!(app.flag_style, FlagStyle::Chips);
+        assert_eq!(app.flag_style, FlagStyle::Iso);
         let storage = Storage::open_at(scratch.0.clone()).unwrap();
-        assert_eq!(storage.load_settings().unwrap().flag_style, "chips");
+        assert_eq!(storage.load_settings().unwrap().flag_style, "iso");
         let store = SubscriptionStore::open(&storage.subscriptions_dir()).unwrap();
         let restarted = App::new(
             vrt_core::CoreManager::new(None, None, storage.state_dir()),
@@ -352,7 +475,7 @@ mod tests {
             store,
             storage,
         );
-        assert_eq!(restarted.flag_style, FlagStyle::Chips);
+        assert_eq!(restarted.flag_style, FlagStyle::Iso);
 
         app.set_page(Page::Settings);
         let index = Setting::ALL
@@ -364,24 +487,24 @@ mod tests {
             crossterm::event::KeyCode::Right,
             crossterm::event::KeyModifiers::NONE,
         ));
-        assert_eq!(app.flag_style, FlagStyle::Fractional);
+        assert_eq!(app.flag_style, FlagStyle::Image);
         assert_eq!(
             Storage::open_at(scratch.0.clone())
                 .unwrap()
                 .load_settings()
                 .unwrap()
                 .flag_style,
-            "frac"
+            "image"
         );
     }
 
     #[test]
-    fn profile_list_scales_to_500_servers() {
+    fn profile_list_scales_to_1500_servers() {
         let scratch = Scratch::create().unwrap();
         let mut app = fixture(&scratch.0).unwrap();
         app.set_page(Page::Profiles);
         let base = app.profiles[0].clone();
-        app.profiles = (0..500)
+        app.profiles = (0..1500)
             .map(|index| {
                 let mut profile = base.clone();
                 profile.name = format!("Server {index:03} 🇷🇺");
@@ -405,9 +528,60 @@ mod tests {
                 .unwrap();
         }
         let draw = start.elapsed();
-        println!("500 profiles: groups {groups:?}, draw x20 {draw:?}");
+        println!("1500 profiles: groups {groups:?}, draw x20 {draw:?}");
         assert!(groups < std::time::Duration::from_secs(5));
         assert!(draw < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn full_preview_search_sort_selection_and_dashboard_share_the_image() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = build_fixture(&scratch.0, true).unwrap();
+        app.image_flags = true;
+        let hits = Hits::default();
+        let key = |app: &mut App, code| {
+            handle_preview(
+                app,
+                &hits,
+                Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+                true,
+            )
+        };
+        assert!(key(&mut app, KeyCode::Char('2')));
+        let old_sort = std::mem::discriminant(&app.sort);
+        assert!(key(&mut app, KeyCode::Char('s')));
+        assert_ne!(std::mem::discriminant(&app.sort), old_sort);
+        assert!(key(&mut app, KeyCode::Char('/')));
+        assert!(handle_preview(
+            &mut app,
+            &hits,
+            Event::Paste("Танзания".into()),
+            true
+        ));
+        assert!(key(&mut app, KeyCode::Enter));
+        let groups = app.profile_groups();
+        assert_eq!(groups.len(), 2);
+        assert!(
+            groups
+                .iter()
+                .flat_map(|group| &group.servers)
+                .all(|&index| app.profiles[index].name.contains("Танзания"))
+        );
+
+        app.tables[Page::Profiles.index()].select(Some(1));
+        assert!(key(&mut app, KeyCode::Enter));
+        assert!(key(&mut app, KeyCode::Char('1')));
+        let mut terminal = Terminal::new(TestBackend::new(40, 15)).unwrap();
+        let mut rendered = Hits::default();
+        terminal
+            .draw(|frame| rendered = view::draw(frame, &mut app))
+            .unwrap();
+        assert_eq!(rendered.1.len(), 1);
+        assert_eq!(rendered.1[0].code, "TZ");
+        let footer: String = (0..40)
+            .map(|x| terminal.backend().buffer()[(x, 14)].symbol())
+            .collect();
+        assert!(footer.contains(concat!("v", env!("CARGO_PKG_VERSION"))));
     }
 
     #[test]
@@ -416,37 +590,102 @@ mod tests {
         let mut app = fixture(&scratch.0).unwrap();
         app.set_page(Page::Profiles);
         let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        app.image_flags = true;
+        let selected = app
+            .profile_rows()
+            .iter()
+            .position(|item| {
+                matches!(*item, crate::app::ProfileRow::Server(index)
+                    if app.profiles[index].name.contains("Frankfurt"))
+            })
+            .unwrap();
+        app.tables[Page::Profiles.index()].select(Some(selected));
         for style in FlagStyle::ALL {
             app.flag_style = style;
+            let mut hits = view::Hits::default();
             terminal
-                .draw(|frame| {
-                    view::draw(frame, &mut app);
-                })
+                .draw(|frame| hits = view::draw(frame, &mut app))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            let text = (0..40)
-                .map(|y| {
-                    (0..160)
-                        .map(|x| buffer[(x, y)].symbol())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(
-                text.contains("Velvet VPN"),
-                "{}: provider group missing",
-                style.label()
-            );
-            match style {
-                FlagStyle::Iso => assert!(text.contains("RU") || text.contains("UA")),
-                FlagStyle::Half => assert!(text.contains('▀')),
-                FlagStyle::Chips => assert!(text.contains('█')),
-                FlagStyle::Fractional => {
-                    assert!(text.contains('▔') || text.contains('▁'))
-                }
-                FlagStyle::Micro => assert!(text.contains('▀') || text.contains('▄')),
-            };
+            let y = (0..40)
+                .find(|&y| matches!(hits.at(30, y), Some(Target::Row(row)) if row == selected))
+                .unwrap();
+            let row: String = (0..160).map(|x| buffer[(x, y)].symbol()).collect();
+            assert!(row.contains("Frankfurt"));
+            if style == FlagStyle::Iso {
+                assert!(row.contains("DE   "));
+                assert!(hits.1.is_empty());
+            } else {
+                let flag = hits.1.iter().find(|p| p.y == y && p.code == "DE").unwrap();
+                assert_eq!(flag.style.bg, Some(buffer[(flag.x, flag.y)].bg));
+                assert!((flag.x..flag.x + 4).all(|x| buffer[(x, y)].symbol() == " "));
+            }
         }
+    }
+
+    #[test]
+    fn gallery_scrolls_629_profiles_in_all_languages_themes_and_styles() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = build_fixture(&scratch.0, true).unwrap();
+        app.set_page(Page::Profiles);
+        app.image_flags = true;
+        assert_eq!(app.profiles.len(), 629);
+        let counts: Vec<_> = app
+            .profile_groups()
+            .iter()
+            .map(|group| group.servers.len())
+            .collect();
+        assert_eq!(counts, [590, 39]);
+        let known: std::collections::HashSet<_> = app
+            .profiles
+            .iter()
+            .filter_map(|profile| {
+                crate::flags::country_code(profile.country_hint.as_deref(), &profile.name)
+            })
+            .collect();
+        assert_eq!(known.len(), 249);
+        let last = app.page_len() - 1;
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        let mut frame_times = Vec::new();
+        for theme in vrt_themes::builtin_themes() {
+            app.theme = theme;
+            for language in [Language::En, Language::Ru] {
+                app.settings.language = language;
+                for style in FlagStyle::ALL {
+                    app.flag_style = style;
+                    for (w, h) in [(40, 15), (120, 35)] {
+                        terminal.backend_mut().resize(w, h);
+                        let mut hits = view::Hits::default();
+                        for row in [10, 295, last] {
+                            app.tables[Page::Profiles.index()].select(Some(row));
+                            let started = Instant::now();
+                            terminal
+                                .draw(|frame| hits = view::draw(frame, &mut app))
+                                .unwrap();
+                            frame_times.push(started.elapsed());
+                            assert_eq!(!hits.1.is_empty(), style == FlagStyle::Image);
+                            assert!(hits.1.iter().all(|image| image.x + 4 < w && image.y < h));
+                            assert!((0..h).any(|y| matches!(hits.at(30, y), Some(Target::Row(index)) if index == row)), "{style:?} misses row {row} at {w}x{h}");
+                            assert!(
+                                !terminal
+                                    .backend()
+                                    .buffer()
+                                    .content()
+                                    .iter()
+                                    .any(|cell| cell.symbol().contains('\u{fffd}'))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        frame_times.sort_unstable();
+        println!(
+            "629 profiles: {} frames, median {:?}, p95 {:?}",
+            frame_times.len(),
+            frame_times[frame_times.len() / 2],
+            frame_times[frame_times.len() * 95 / 100]
+        );
     }
 
     #[test]
@@ -551,10 +790,10 @@ mod tests {
                             app.dialog = modal.and_then(preview_dialog);
                             let mut logical = None;
                             let (hits, _) = screen
-                                .paint(true, |frame| {
+                                .paint(true, |frame, _| {
                                     let hits = view::draw(frame, &mut app);
                                     logical = Some(frame.buffer_mut().clone());
-                                    hits
+                                    Ok(hits)
                                 })
                                 .unwrap()
                                 .unwrap();

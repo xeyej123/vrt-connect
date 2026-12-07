@@ -10,6 +10,10 @@ authors.workspace = true
 name = "vrt"
 path = "src/main.rs"
 
+[[bin]]
+name = "vrt-window"
+path = "src/window.rs"
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true

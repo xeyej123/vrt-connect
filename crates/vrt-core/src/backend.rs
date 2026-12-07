@@ -372,6 +372,7 @@ impl RunningCore {
                 doh_server: settings.doh_server.clone(),
                 split: settings.split_mode,
                 rules: settings.split_rules.clone(),
+                domain_routing: settings.domain_routing.clone(),
                 ipv6: settings.ipv6,
                 mtu: settings.tun_mtu,
                 scoped,

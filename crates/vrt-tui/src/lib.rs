@@ -63,7 +63,16 @@ async fn run_screen(
         }
     });
     let result = match configured {
-        Ok(()) => interact(&mut screen, app, input, tick).await,
+        Ok(()) => {
+            #[cfg(windows)]
+            let cell = vrt_network_windows::console::sixel_cell_size();
+            #[cfg(not(windows))]
+            let cell = None;
+            app.image_flags = cell.is_some();
+            let mut pictures = flags::Pictures::default();
+            pictures.set_cell(cell);
+            interact(&mut screen, app, input, tick, pictures).await
+        }
         Err(error) => Err(error),
     };
     let mut terminal = screen.into_terminal();
@@ -83,6 +92,7 @@ async fn interact(
     app: &mut App,
     mut input: impl FnMut(&mut App, &Hits, Event, &mut Click) -> bool,
     mut update: impl AsyncFnMut(&mut App) -> bool,
+    mut pictures: flags::Pictures,
 ) -> io::Result<()> {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(150));
@@ -92,7 +102,20 @@ async fn interact(
     let mut dirty = true;
     let mut uptime = None;
     while !app.quit {
-        if let Some((next_hits, rebuilt)) = screen.paint(dirty, |frame| view::draw(frame, app))? {
+        let graphics = app.image_flags
+            && (matches!(app.page, app::Page::Dashboard | app::Page::Profiles)
+                || pictures.has_visible());
+        if let Some((next_hits, rebuilt)) = screen.paint_with(
+            dirty,
+            graphics,
+            &mut pictures,
+            |pictures, frame, rebuilt| {
+                let hits = view::draw(frame, app);
+                pictures.erase(&hits.1, rebuilt, &mut io::stdout().lock())?;
+                Ok(hits)
+            },
+            |pictures, hits, backend| pictures.paint(&hits.1, backend),
+        )? {
             hits = next_hits;
             if rebuilt {
                 last_click = None;
@@ -292,6 +315,44 @@ mod tests {
             App::new(manager, AppSettings::default(), store, storage.clone()),
             storage,
         )
+    }
+
+    #[test]
+    fn split_domain_hotkeys_persist_independent_flags_and_exceptions() {
+        use vrt_config::RouteAction;
+
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Split);
+        let key = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        key(&mut app, KeyCode::Char('b'));
+        key(&mut app, KeyCode::Char('g'));
+        assert!(app.settings.domain_routing.geoip_ru && !app.settings.domain_routing.geosite_ru);
+        key(&mut app, KeyCode::Char('o'));
+        key(&mut app, KeyCode::Char('v'));
+        key(&mut app, KeyCode::Char('i'));
+        app.paste(".Пример.рф");
+        key(&mut app, KeyCode::Enter);
+        let first = &app.settings.domain_routing.exceptions[0];
+        assert_eq!(first.suffix, "xn--e1afmkfd.xn--p1ai");
+        assert_eq!(first.action, RouteAction::Direct);
+        key(&mut app, KeyCode::Char(' '));
+        assert_eq!(
+            app.settings.domain_routing.exceptions[0].action,
+            RouteAction::Tunnel
+        );
+        key(&mut app, KeyCode::Char(' '));
+        let persisted = storage.load_settings().unwrap().domain_routing;
+        assert!(persisted.enabled && persisted.geoip_ru && persisted.geosite_ru);
+        assert_eq!(persisted.exceptions[0].action, RouteAction::Block);
+        let (screen, _) = draw_text(&mut app, 80, 24);
+        assert!(screen.contains("Bypass Russian Domains") && screen.contains("BLOCK"));
+        key(&mut app, KeyCode::Char('b'));
+        assert!(!storage.load_settings().unwrap().domain_routing.enabled);
+        assert_eq!(
+            storage.load_settings().unwrap().domain_routing.exceptions,
+            persisted.exceptions
+        );
     }
 
     #[test]

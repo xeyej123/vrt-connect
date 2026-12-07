@@ -87,6 +87,7 @@ async fn wintun_offline_full() -> Result<()> {
         doh_server: settings.doh_server,
         split: settings.split_mode,
         rules: Vec::new(),
+        domain_routing: Default::default(),
         ipv6: true,
         mtu: 1500,
         scoped: Vec::new(),
@@ -416,9 +417,10 @@ async fn split_diagnostics(port: u16, secret: String, address: IpAddr) -> Result
                 } else if body.contains("bind:") {
                     "outbound failed binding the source address"
                 } else if body.contains("connectex:") {
-                    if body.contains("forbidden") || body.contains("запрещ") {
+                    if body.contains("forbidden") || body.contains("Р·Р°РїСЂРµС‰") {
                         "outbound ConnectEx denied by network policy"
-                    } else if body.contains("requested address") || body.contains("требуемый адрес")
+                    } else if body.contains("requested address")
+                        || body.contains("С‚СЂРµР±СѓРµРјС‹Р№ Р°РґСЂРµСЃ")
                     {
                         "outbound ConnectEx source address invalid"
                     } else {
@@ -498,6 +500,7 @@ async fn wintun_ipv4_application_routes_and_rollback() -> Result<()> {
             doh_server: settings.doh_server,
             split: settings.split_mode,
             rules: settings.split_rules,
+            domain_routing: Default::default(),
             ipv6: settings.ipv6,
             mtu: settings.tun_mtu,
             scoped: vec![ip],
@@ -604,6 +607,7 @@ async fn wintun_ipv6_https_and_udp_dns() -> Result<()> {
         doh_server: AppSettings::default().doh_server,
         split: vrt_config::SplitMode::Exclude,
         rules: Vec::new(),
+        domain_routing: Default::default(),
         ipv6: true,
         mtu: 1500,
         scoped: vec![ip],
@@ -678,6 +682,7 @@ async fn wintun_ipv4_udp() -> Result<()> {
         doh_server: settings.doh_server,
         split: settings.split_mode,
         rules: Vec::new(),
+        domain_routing: Default::default(),
         ipv6: false,
         mtu: 1500,
         scoped: vec![ip],
@@ -731,6 +736,7 @@ async fn wintun_abrupt_client_exit() -> Result<()> {
             doh_server: settings.doh_server,
             split: settings.split_mode,
             rules: Vec::new(),
+            domain_routing: Default::default(),
             ipv6: false,
             mtu: 1500,
             scoped: if full { Vec::new() } else { vec![ip] },

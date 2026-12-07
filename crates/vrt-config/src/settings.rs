@@ -37,6 +37,55 @@ pub enum RouteAction {
     Block,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DomainRule {
+    pub suffix: String,
+    pub action: RouteAction,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DomainRouting {
+    pub enabled: bool,
+    pub geoip_ru: bool,
+    pub geosite_ru: bool,
+    pub exceptions: Vec<DomainRule>,
+}
+
+impl DomainRouting {
+    pub const MAX_EXCEPTIONS: usize = 128;
+
+    pub fn is_disabled(&self) -> bool {
+        !self.enabled
+    }
+}
+
+/// Normalize DNS labels only; a URL, IP address, wildcard or empty label is invalid.
+pub fn normalize_domain_suffix(value: &str) -> Option<String> {
+    let value = value.trim().strip_prefix('.').unwrap_or(value.trim());
+    let value = idna::domain_to_ascii_strict(value.strip_suffix('.').unwrap_or(value)).ok()?;
+    if value.is_empty()
+        || value.parse::<std::net::IpAddr>().is_ok()
+        || !value.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        || !value
+            .rsplit('.')
+            .next()?
+            .bytes()
+            .any(|ch| ch.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    Some(value.to_ascii_lowercase())
+}
+
 /// Application rule keyed by full executable path (case-insensitive on Windows).
 /// Matching by bare image name is only allowed when explicitly opted in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +135,7 @@ pub struct AppSettings {
     pub active_profile: Option<String>,
     /// Provider group ids explicitly collapsed by the user.
     pub collapsed_groups: Vec<String>,
-    /// Terminal country-flag presentation: iso, half, chips, frac or micro.
+    /// Terminal country-flag presentation: image or iso.
     #[serde(default = "default_flag_style")]
     pub flag_style: String,
     pub animations: bool,
@@ -94,6 +143,7 @@ pub struct AppSettings {
     pub routing_mode: RoutingMode,
     pub split_mode: SplitMode,
     pub split_rules: Vec<SplitRule>,
+    pub domain_routing: DomainRouting,
     pub kill_switch: bool,
     pub dns_mode: DnsMode,
     pub doh_server: String,
@@ -119,7 +169,7 @@ pub struct CorePaths {
 }
 
 fn default_flag_style() -> String {
-    "half".into()
+    "image".into()
 }
 
 impl Default for AppSettings {
@@ -136,6 +186,7 @@ impl Default for AppSettings {
             routing_mode: RoutingMode::default(),
             split_mode: SplitMode::default(),
             split_rules: Vec::new(),
+            domain_routing: DomainRouting::default(),
             kill_switch: false,
             dns_mode: DnsMode::default(),
             doh_server: "https://1.1.1.1/dns-query".into(),
@@ -190,6 +241,32 @@ mod tests {
         let s: AppSettings = serde_json::from_str(r#"{"theme":"phosphor"}"#).unwrap();
         assert_eq!(s.theme, "phosphor");
         assert_eq!(s.local_socks_port, 2080);
+        assert_eq!(s.domain_routing, DomainRouting::default());
+    }
+
+    #[test]
+    fn domain_suffixes_accept_dns_names_and_idna_only() {
+        for (raw, expected) in [
+            (" .РФ. ", "xn--p1ai"),
+            ("Example.RU", "example.ru"),
+            (".su", "su"),
+        ] {
+            assert_eq!(normalize_domain_suffix(raw).as_deref(), Some(expected));
+        }
+        for raw in [
+            "",
+            ".",
+            "..ru",
+            "https://example.ru",
+            "example.ru:443",
+            "*.ru",
+            "1.1.1.1",
+            "ru/../su",
+            "-foo.ru",
+            "foo..ru",
+        ] {
+            assert!(normalize_domain_suffix(raw).is_none(), "{raw}");
+        }
     }
 
     #[test]

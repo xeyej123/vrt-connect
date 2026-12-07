@@ -51,6 +51,9 @@ impl App {
             KeyCode::Char(ch) => KeyCode::Char(ch.to_ascii_lowercase()),
             other => other,
         };
+        if self.page == Page::Split && self.domain_split_key(code) {
+            return;
+        }
         match (self.page, code) {
             (Page::Dashboard, KeyCode::Enter) => self.connect(),
             (Page::Dashboard, KeyCode::Char('m')) => {
@@ -191,6 +194,75 @@ impl App {
             error: None,
         });
     }
+    fn domain_split_key(&mut self, code: KeyCode) -> bool {
+        if code == KeyCode::Char('v') {
+            self.split_domains = !self.split_domains;
+            self.tables[Page::Split.index()] = TableState::default();
+            self.normalize_selection();
+            return true;
+        }
+        if let KeyCode::Char(key @ ('b' | 'g' | 'o')) = code {
+            let mut settings = self.settings.clone();
+            let flag = match key {
+                'b' => &mut settings.domain_routing.enabled,
+                'g' => &mut settings.domain_routing.geoip_ru,
+                _ => &mut settings.domain_routing.geosite_ru,
+            };
+            *flag = !*flag;
+            self.save(
+                settings,
+                if self.session.is_some() {
+                    Text::Reconnect
+                } else {
+                    Text::SettingsSaved
+                },
+            );
+            return true;
+        }
+        if !self.split_domains {
+            return false;
+        }
+        let row = self.selected_row();
+        match code {
+            KeyCode::Char('i') => self.input(InputKind::DomainRule(None), String::new()),
+            KeyCode::Enter | KeyCode::Char('e') => {
+                if let Some((index, suffix)) = row.and_then(|index| {
+                    self.settings
+                        .domain_routing
+                        .exceptions
+                        .get(index)
+                        .map(|rule| (index, rule.suffix.clone()))
+                }) {
+                    self.input(InputKind::DomainRule(Some(index)), suffix);
+                }
+            }
+            KeyCode::Char(' ') => {
+                let mut settings = self.settings.clone();
+                if let Some(rule) =
+                    row.and_then(|index| settings.domain_routing.exceptions.get_mut(index))
+                {
+                    rule.action =
+                        cycle(&ACTIONS, &rule.action, true).unwrap_or(RouteAction::Direct);
+                    self.save(
+                        settings,
+                        if self.session.is_some() {
+                            Text::Reconnect
+                        } else {
+                            Text::SettingsSaved
+                        },
+                    );
+                }
+            }
+            KeyCode::Delete => {
+                if let Some(index) = row {
+                    self.dialog = Some(Dialog::Confirm(Confirm::RemoveDomainRule(index)));
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
     pub fn paste(&mut self, text: &str) {
         if let Some(Dialog::Input {
             text: input, error, ..
@@ -349,6 +421,44 @@ impl App {
     fn submit(&mut self, kind: &InputKind, value: &str) -> Result<(), Text> {
         let value = value.trim();
         match kind {
+            InputKind::DomainRule(index) => {
+                let suffix =
+                    vrt_config::normalize_domain_suffix(value).ok_or(Text::InvalidDomain)?;
+                let mut settings = self.settings.clone();
+                let exceptions = &mut settings.domain_routing.exceptions;
+                if exceptions.iter().enumerate().any(|(i, rule)| {
+                    Some(i) != *index
+                        && vrt_config::normalize_domain_suffix(&rule.suffix).as_deref()
+                            == Some(&suffix)
+                }) {
+                    return Err(Text::DuplicateDomain);
+                }
+                if let Some(index) = index {
+                    exceptions
+                        .get_mut(*index)
+                        .ok_or(Text::InvalidDomain)?
+                        .suffix = suffix;
+                } else {
+                    if exceptions.len() >= vrt_config::DomainRouting::MAX_EXCEPTIONS {
+                        return Err(Text::TooManyDomains);
+                    }
+                    exceptions.push(vrt_config::DomainRule {
+                        suffix,
+                        action: RouteAction::Direct,
+                    });
+                }
+                if !self.save(
+                    settings,
+                    if self.session.is_some() {
+                        Text::Reconnect
+                    } else {
+                        Text::SettingsSaved
+                    },
+                ) {
+                    return Err(Text::SettingsFailed);
+                }
+                self.normalize_selection();
+            }
             InputKind::Search(Page::Profiles) => {
                 self.profile_search = value.to_owned();
                 self.tables[Page::Profiles.index()] = TableState::default();
@@ -484,7 +594,7 @@ impl App {
             }
             Setting::Flags => {
                 let style = cycle(&crate::flags::FlagStyle::ALL, &self.flag_style, forward)
-                    .unwrap_or(crate::flags::FlagStyle::Half);
+                    .unwrap_or(crate::flags::FlagStyle::Image);
                 settings.flag_style = style.as_str().to_owned();
                 if self.save(settings, Text::SettingsSaved) {
                     self.flag_style = style;
@@ -542,13 +652,35 @@ impl App {
                 "Русский"
             }
             .into(),
-            Setting::Flags => self.flag_style.label().to_owned(),
+            Setting::Flags => {
+                let rendered = self.rendered_flag_style();
+                if rendered == self.flag_style {
+                    rendered.label().to_owned()
+                } else {
+                    format!("{} / {}", self.flag_style.label(), rendered.label())
+                }
+            }
         }
     }
     fn confirm(&mut self, confirm: Confirm) {
         match confirm {
             Confirm::Quit => self.quit = true,
             Confirm::RemoveSubscription(id) => self.subscriptions(SubscriptionAction::Remove(id)),
+            Confirm::RemoveDomainRule(index) => {
+                let mut settings = self.settings.clone();
+                if index < settings.domain_routing.exceptions.len() {
+                    settings.domain_routing.exceptions.remove(index);
+                    self.save(
+                        settings,
+                        if self.session.is_some() {
+                            Text::Reconnect
+                        } else {
+                            Text::RuleDeleted
+                        },
+                    );
+                    self.normalize_selection();
+                }
+            }
             Confirm::RemoveRule(index) => {
                 let mut settings = self.settings.clone();
                 if index < settings.split_rules.len() {
