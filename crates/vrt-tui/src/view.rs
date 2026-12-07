@@ -1037,6 +1037,8 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
             }
             if matches!(Setting::ALL.get(selected), Some(Setting::LocalBypass)) {
                 data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::AutoSelect)) {
+                data.details = Some(format!(" {}", t(Text::AutoSelectHint)));
             } else if app.session.is_some() {
                 data.details = Some(format!(" {}", t(Text::Reconnect)));
             }

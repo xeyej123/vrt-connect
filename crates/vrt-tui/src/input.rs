@@ -572,6 +572,7 @@ impl App {
             }
             Setting::Ipv6 => settings.ipv6 = !settings.ipv6,
             Setting::LocalBypass => settings.bypass_local_network = !settings.bypass_local_network,
+            Setting::AutoSelect => settings.auto_server_select = !settings.auto_server_select,
             Setting::Language => {
                 settings.language = if settings.language == Language::En {
                     Language::Ru
@@ -645,6 +646,13 @@ impl App {
                 .into(),
             Setting::LocalBypass => self
                 .t(if settings.bypass_local_network {
+                    Text::On
+                } else {
+                    Text::Off
+                })
+                .into(),
+            Setting::AutoSelect => self
+                .t(if settings.auto_server_select {
                     Text::On
                 } else {
                     Text::Off

@@ -4,6 +4,12 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
+## [Unreleased]
+
+### Added
+
+- Auto Server Select: subscription nodes named "Авто/Auto/Самый быстрый" resolve at connect time to the fastest reachable server of their subscription (real TCP latency probes, country-scoped when the node name says a country, the node itself kept as the fallback). Settings → Auto Server Select toggles it; on by default.
+
 ## [0.1.0-alpha.8] - Unreleased
 
 ### Added

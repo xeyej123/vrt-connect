@@ -153,6 +153,9 @@ pub struct AppSettings {
     /// Optional destination IPs for scoped Wintun routing.
     pub tun_route_targets: Vec<std::net::IpAddr>,
     pub ipv6: bool,
+    /// Subscription "Авто" selector nodes pick the fastest reachable server.
+    #[serde(default = "default_true")]
+    pub auto_server_select: bool,
     /// Send connected local subnets directly instead of through the VPN.
     #[serde(default)]
     pub bypass_local_network: bool,
@@ -198,6 +201,7 @@ impl Default for AppSettings {
             tun_mtu: 9000,
             tun_route_targets: Vec::new(),
             ipv6: true,
+            auto_server_select: true,
             bypass_local_network: false,
             auto_reconnect: true,
             subscription_update_interval_min: 60,
@@ -247,6 +251,8 @@ mod tests {
         assert_eq!(s.local_socks_port, 2080);
         assert_eq!(s.domain_routing, DomainRouting::default());
         assert!(!s.bypass_local_network);
+        // Selectors are explicit panel names; the feature ships enabled.
+        assert!(s.auto_server_select);
     }
 
     #[test]

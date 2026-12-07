@@ -149,6 +149,7 @@ pub enum Setting {
     Doh,
     Ipv6,
     LocalBypass,
+    AutoSelect,
     Socks,
     Http,
     Mtu,
@@ -157,13 +158,14 @@ pub enum Setting {
     Flags,
 }
 impl Setting {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Core,
         Self::Mode,
         Self::Dns,
         Self::Doh,
         Self::Ipv6,
         Self::LocalBypass,
+        Self::AutoSelect,
         Self::Socks,
         Self::Http,
         Self::Mtu,
@@ -179,6 +181,7 @@ impl Setting {
             Self::Doh => Text::DohUrl,
             Self::Ipv6 => Text::Ipv6,
             Self::LocalBypass => Text::LocalBypass,
+            Self::AutoSelect => Text::AutoSelect,
             Self::Socks => Text::Socks,
             Self::Http => Text::Http,
             Self::Mtu => Text::Mtu,
@@ -710,8 +713,31 @@ impl App {
             self.manager.state_dir.clone(),
         );
         let settings = self.settings.clone();
+        // "Авто" selector nodes resolve to the fastest reachable server of
+        // their subscription at connect time; the node itself stays fallback.
+        let auto_candidates: Vec<ServerProfile> = if settings.auto_server_select {
+            vrt_core::auto_select::candidates(&profile, &self.profiles)
+        } else {
+            Vec::new()
+        };
+        if !auto_candidates.is_empty() {
+            self.event(Level::Info, Text::AutoProbe);
+        }
         self.event(Level::Info, Text::Starting);
         self.start = Some(tokio::spawn(async move {
+            let mut profile = profile;
+            let mut auto_ms: Option<u64> = None;
+            if !auto_candidates.is_empty()
+                && let Some((fastest, elapsed)) = vrt_core::auto_select::pick_fastest(
+                    &auto_candidates,
+                    settings.latency_test_concurrency,
+                    vrt_core::auto_select::PROBE_TIMEOUT,
+                )
+                .await
+            {
+                auto_ms = Some(elapsed.as_millis() as u64);
+                profile = fastest;
+            }
             let tun = settings.routing_mode == RoutingMode::Tun;
             let mode = if tun {
                 RoutingMode::Tun
@@ -778,6 +804,18 @@ impl App {
                     "SOCKS 127.0.0.1:{}   HTTP 127.0.0.1:{}",
                     settings.local_socks_port, settings.local_http_port
                 )
+            };
+            let endpoint = match auto_ms {
+                Some(ms) => format!(
+                    "{} · {ms} {} · {endpoint}",
+                    profile.name,
+                    if settings.language == Language::Ru {
+                        "мс"
+                    } else {
+                        "ms"
+                    }
+                ),
+                None => endpoint,
             };
             Ok(Session {
                 core,
