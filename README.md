@@ -81,6 +81,7 @@ The Russian-domain preset and local-network rules are separate options. Explicit
 - Windows 11 x64 (22H2 or newer).
 - Official core binaries included in the release: sing-box 1.14.5 and Xray 26.11.9.
 - TUN requires the VRT Windows service and signed Wintun driver. Local proxy mode does not require elevation.
+- A separate Linux Edition (alpha.7 series, x86_64) ships in [releases](https://github.com/xeyej123/vrt-connect/releases) as DEB, RPM, Arch and portable archives; its TUN uses the `vrt-tunnel.service` systemd unit. See the release notes for its limitations.
 
 ## Known limitations
 
