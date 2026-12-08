@@ -408,7 +408,18 @@ fn singbox_domain_policy(
             "../../../assets/routing/geosite-category-ru.json"
         ))
         .expect("generated GeoSite rule set");
-        sets.push(json!({"type": "inline", "tag": "geosite-category-ru", "rules": [data]}));
+        // The rule set asset groups its conditions as separate object keys
+        // (`domain_suffix` plus `domain`). Sing-box ANDs the conditions inside
+        // ONE headless rule, so the two keys must become two rules: as a single
+        // rule the set matched only domains present in both lists at once and
+        // every subdomain of a listed site fell through to the proxy.
+        let mut set_rules = Vec::new();
+        if let Some(object) = data.as_object() {
+            for (key, value) in object {
+                set_rules.push(json!({key: value}));
+            }
+        }
+        sets.push(json!({"type": "inline", "tag": "geosite-category-ru", "rules": set_rules}));
         rules.push(
             json!({"rule_set": "geosite-category-ru", "action": "route", "outbound": "direct"}),
         );
