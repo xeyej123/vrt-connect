@@ -1,30 +1,33 @@
-```text
-██╗   ██╗██████╗ ████████╗
-██║   ██║██╔══██╗╚══██╔══╝
-██║   ██║██████╔╝   ██║
-╚██╗ ██╔╝██╔══██╗   ██║
- ╚████╔╝ ██║  ██║   ██║
-  ╚═══╝  ╚═╝  ╚═╝   ╚═╝
-```
-
 # VRT Connect
 
-<img src="assets/vrt-logo.png" alt="VRT Connect" width="480">
-
-**BEYOND THE INTERFACE**
+![VRT Connect — BEYOND THE INTERFACE](assets/banner.svg)
 
 [English](README.md) | **Русский**
 
-[![Релиз](assets/badges/release.svg)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
-[![Windows](assets/badges/platform.svg?v=2)](#требования)
-[![Лицензия](assets/badges/license.svg)](LICENSE)
-[![Donate · RUB](assets/badges/donate.svg)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
+[![Релиз](assets/badges/release.svg?v=3)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
+[![Платформа](assets/badges/platform.svg?v=3)](#требования)
+[![Лицензия](assets/badges/license.svg?v=3)](LICENSE)
+[![Donate · RUB](assets/badges/donate.svg?v=3)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
-> Нативный VPN- и прокси-клиент для Windows с терминальным интерфейсом и CLI.
+> Нативный VPN- и прокси-клиент для Windows 11 и Linux на Rust с терминальным интерфейсом и CLI.
 
-**Предварительный релиз для Windows · `v0.1.0-alpha.8` · Не стабильная версия.**
+**[Возможности](#возможности-alpha8)** · **[Скачать](#скачать)** · **[Первый запуск](#первый-запуск)** · **[Раздельное туннелирование](#раздельное-туннелирование)** · **[Требования](#требования)** · **[Ограничения](#известные-ограничения)** · **[В разработке](#в-разработке)** · **[Сборка](#сборка-из-исходников)** · **[Поддержка](#поддержать-разработку)**
 
-[Страница релиза](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8) · [Установщик](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/VRT-Connect-Setup-x64.exe) · [Portable ZIP](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/vrt-0.1.0-alpha.8-windows-x64.zip) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt)
+## Скачать
+
+Это предварительные версии: Windows `v0.1.0-alpha.8`, Linux Edition `v0.1.0-alpha.7-linux.4`. Перед запуском проверяйте контрольные суммы.
+
+### Windows 11 x64
+
+[Установщик](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/VRT-Connect-Setup-x64.exe) · [Portable ZIP](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/vrt-0.1.0-alpha.8-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt) · [Страница релиза](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
+
+### Linux Edition x86_64
+
+[DEB](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/vrt-connect-linux_0.1.0-alpha.7-4_amd64.deb) · [RPM](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/vrt-connect-linux-0.1.0-alpha.7-4.x86_64.rpm) · [Arch](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/vrt-connect-linux-0.1.0alpha7-4-x86_64.pkg.tar.zst) · [Portable tar.xz](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/vrt-connect-linux-0.1.0alpha7-4-x86_64.tar.xz) · [Исходники](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/vrt-connect-linux-source.tar.gz) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/SHA256SUMS)
+
+Документы Linux Edition: [RELEASE-NOTES.md](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/RELEASE-NOTES.md) · [LINUX-TUN.md](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/LINUX-TUN.md) · [TEST-REPORT.md](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.7-linux.4/TEST-REPORT.md) · [Страница релиза](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.7-linux.4)
+
+Linux Edition — сборка линейки alpha.7. Пакеты DEB, RPM и Arch при первой установке включают systemd-службу `vrt-tunnel.service`; она ждёт команды CONNECT и сама не подключает VPN. Доступ клиента к службе определяет группа `vrtvpn`. Поддержка Xray TUN и per-app-маршрутизации остаётся открытой задачей. Перед подключением прочитайте заметки к релизу.
 
 ## Возможности alpha.8
 
@@ -54,15 +57,14 @@ VRT Connect — приложение на Rust от Vector Runtime Technologies.
 
 VRT импортирует поддерживаемые URI-ссылки, списки URI, стандартные и URL-safe Base64-списки, Xray JSON, sing-box JSON и Clash/Mihomo YAML. YAML-импорт обрабатывает записи прокси; alpha.8 **не сохраняет** `proxy-groups` и их автоматические селекторы. Поддерживаются заголовки с информацией об использовании подписки. Содержимое подписки считается недоверенным вводом: оно разбирается как данные и не выполняется.
 
-## Установка и первый запуск
+## Первый запуск
 
-1. Скачайте [установщик Windows](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/VRT-Connect-Setup-x64.exe) или [portable ZIP](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/vrt-0.1.0-alpha.8-windows-x64.zip) со страницы релиза.
-2. Скачайте [`SHA256SUMS.txt`](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt) и проверьте файл командой `Get-FileHash .\VRT-Connect-Setup-x64.exe -Algorithm SHA256` (или укажите имя ZIP). Сравните результат с соответствующей суммой до запуска. Файлы не подписаны Authenticode; Windows может показать предупреждение SmartScreen.
-3. Запустите `vrt.exe`. В TUI откройте **Subscriptions**, нажмите `A` и добавьте HTTPS-подписку, затем выберите узел в **Profiles**.
-4. В Windows TUI по умолчанию использует TUN. Нажмите `C` для подключения и `D` для отключения. Клавиша `M` переключает режим локального прокси. TUN требует установленной службы VRT и подтверждения прав администратора по запросу Windows.
-5. В режиме локального прокси настройте приложение на `127.0.0.1:2080` (SOCKS) или `127.0.0.1:2081` (HTTP). VRT автоматически не меняет системные настройки прокси Windows.
+1. Скачайте [установщик Windows](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/VRT-Connect-Setup-x64.exe) или [portable ZIP](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/vrt-0.1.0-alpha.8-windows-x64.zip) и проверьте файл по [`SHA256SUMS.txt`](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt) командой `Get-FileHash .\VRT-Connect-Setup-x64.exe -Algorithm SHA256` (или укажите имя ZIP). Сравните результат с соответствующей суммой до запуска. Файлы не подписаны Authenticode; Windows может показать предупреждение SmartScreen.
+2. Запустите `vrt.exe`. В TUI откройте **Subscriptions**, нажмите `A` и добавьте HTTPS-подписку, затем выберите узел в **Profiles**.
+3. В Windows TUI по умолчанию использует TUN. Нажмите `C` для подключения и `D` для отключения. Клавиша `M` переключает режим локального прокси. TUN требует установленной службы VRT и подтверждения прав администратора по запросу Windows.
+4. В режиме локального прокси настройте приложение на `127.0.0.1:2080` (SOCKS) или `127.0.0.1:2081` (HTTP). VRT автоматически не меняет системные настройки прокси Windows.
 
-Установщик обновляет существующую Windows-установку. Portable ZIP содержит те же клиент и сетевые ядра. Пользовательские данные хранятся в `%LOCALAPPDATA%\VRT\VRTConnect\data` и сохраняются при обновлении.
+Установщик обновляет существующую Windows-установку. Portable ZIP содержит те же клиент и сетевые ядра. Пользовательские данные хранятся в `%LOCALAPPDATA%\VRT\VRTConnect\data` и сохраняются при обновлении. Для Linux установите пакет Edition для вашего дистрибутива и следуйте `RELEASE-NOTES.md` и `LINUX-TUN.md` из того же релиза.
 
 ## Раздельное туннелирование
 
@@ -112,7 +114,7 @@ cargo test --workspace
 cargo build --release
 ```
 
-Подробности сборки и тестирования — в [AGENTS.md](AGENTS.md). Ядра следует брать из официальных проектов [sing-box](https://github.com/SagerNet/sing-box/releases) и [Xray-core](https://github.com/XTLS/Xray-core) и проверять по опубликованным хешам.
+Подробности сборки и тестирования — в [AGENTS.md](AGENTS.md). Ядра следует брать из официальных проектов [sing-box](https://github.com/SagerNet/sing-box/releases) и [Xray-core](https://github.com/XTLS/Xray-core) и проверять по опубликованным хешам. Оформление репозитория обновляется командой `python scripts/Generate-RepoArt.py`.
 
 ## Поддержать разработку
 
