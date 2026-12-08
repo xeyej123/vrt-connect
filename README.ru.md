@@ -15,10 +15,10 @@
 
 [English](README.md) | **Русский**
 
-[![Релиз](https://img.shields.io/badge/release-0.1.0--alpha.8-52D8C5?style=flat-square&labelColor=070809)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
-[![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#требования)
-[![Лицензия](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
-[![Donate · RUB](https://img.shields.io/badge/donate-RUB-52D8C5?style=flat-square&labelColor=070809)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
+[![Релиз](assets/badges/release.svg)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
+[![Windows](assets/badges/platform.svg)](#требования)
+[![Лицензия](assets/badges/license.svg)](LICENSE)
+[![Donate · RUB](assets/badges/donate.svg)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
 > Нативный VPN- и прокси-клиент для Windows с терминальным интерфейсом и CLI.
 

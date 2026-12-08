@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="101" height="20" role="img" aria-label="donate: RUB">
+  <title>donate: RUB</title>
+  <g font-family="DejaVu Sans, Verdana, Geneva, sans-serif" font-size="11">
+    <rect width="66" height="20" fill="#070809"/>
+    <rect x="66" width="35" height="20" fill="#52D8C5"/>
+    <g transform="translate(6,4) scale(0.5)" fill="none" stroke="#52D8C5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21.2l7.8-7.8 1.1-1a5.5 5.5 0 0 0 0-7.8z"/>
+    </g>
+    <text x="24" y="14.5" fill="#ffffff">donate</text>
+    <text x="83.5" y="14.5" fill="#070809" text-anchor="middle">RUB</text>
+  </g>
+</svg>
