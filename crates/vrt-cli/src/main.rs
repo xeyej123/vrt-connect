@@ -32,6 +32,23 @@ enum Command {
     Refresh { id: String },
     /// List stored profiles and their current selection numbers.
     Profiles,
+    /// Measure TCP, proxy and UDP latency through an isolated local proxy.
+    Check {
+        /// Profile numbers as shown by `vrt profiles`; omit to check all.
+        profiles: Vec<usize>,
+        /// Override the configured check URL.
+        #[arg(long)]
+        url: Option<String>,
+        /// Per-request timeout in milliseconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Concurrent checks.
+        #[arg(long)]
+        parallel: Option<usize>,
+        /// Ignore cached results and measure every profile again.
+        #[arg(long)]
+        fresh: bool,
+    },
     /// Start the selected profile until Ctrl+C.
     Run {
         profile: usize,
@@ -59,6 +76,11 @@ enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     TunService { owner_sid: String },
+    /// Render the notification-area icons for every session state into a
+    /// directory as bitmaps. Development diagnostic, hidden from help.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    TrayPreview { dir: PathBuf },
 }
 
 #[tokio::main]
@@ -207,6 +229,129 @@ async fn run(args: Args) -> Result<()> {
         }
     };
     match args.command {
+        #[cfg(windows)]
+        Some(Command::TrayPreview { dir }) => {
+            let theme = vrt_themes::load_theme(&settings.theme, Some(&storage.themes_dir()))
+                .or_else(|_| {
+                    vrt_themes::builtin_themes()
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| vrt_themes::ThemeError::NotFound(settings.theme.clone()))
+                })
+                .map_err(|error| anyhow::anyhow!("no theme to render the tray icons: {error}"))?;
+            let colors = vrt_tui::tray_badge_colors(&theme.palette);
+            let written = vrt_shell_windows::render_previews(&dir, colors)?;
+            emit(
+                json!({
+                    "size": vrt_shell_windows::icon_size(),
+                    "theme": theme.name,
+                    "colors": {
+                        "online": colors.online,
+                        "pending": colors.pending,
+                        "offline": colors.offline,
+                        "outline": colors.outline,
+                    },
+                    "files": written.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
+                }),
+                json_mode,
+            )
+        }
+        Some(Command::Check {
+            profiles: numbers,
+            url,
+            timeout,
+            parallel,
+            fresh,
+        }) => {
+            let chosen: Vec<(usize, vrt_protocols::ServerProfile)> = if numbers.is_empty() {
+                profiles
+                    .iter()
+                    .enumerate()
+                    .map(|(index, profile)| (index + 1, profile.clone()))
+                    .collect()
+            } else {
+                numbers
+                    .iter()
+                    .filter_map(|number| {
+                        profiles
+                            .get(number.checked_sub(1)?)
+                            .map(|profile| (*number, profile.clone()))
+                    })
+                    .collect()
+            };
+            if chosen.is_empty() {
+                bail!("no profile matched; run `vrt profiles` for the numbers");
+            }
+            let mut config = vrt_core::probe::ProbeConfig::from_settings(&settings);
+            if let Some(url) = url {
+                if !vrt_core::probe::probe_url_ok(&url) {
+                    bail!("the check URL must be an absolute http(s) URL");
+                }
+                config.url = url;
+            }
+            if let Some(timeout) = timeout {
+                if !vrt_config::probe_timeout_valid(timeout) {
+                    bail!(
+                        "the timeout must be between {} and {} ms",
+                        vrt_config::PROBE_TIMEOUT_MIN_MS,
+                        vrt_config::PROBE_TIMEOUT_MAX_MS
+                    );
+                }
+                config.timeout = Duration::from_millis(timeout);
+            }
+            if let Some(parallel) = parallel {
+                if !vrt_config::probe_concurrency_valid(parallel) {
+                    bail!(
+                        "parallel checks must be between {} and {}",
+                        vrt_config::PROBE_CONCURRENCY_MIN,
+                        vrt_config::PROBE_CONCURRENCY_MAX
+                    );
+                }
+                config.concurrency = parallel;
+            }
+            let ttl = config.cache_ttl;
+            let mut cache = vrt_core::probe::ProbeCache::open(&storage);
+            let prober = vrt_core::probe::Prober::from_config(&manager, config);
+            let pending: Vec<vrt_protocols::ServerProfile> = chosen
+                .iter()
+                .filter(|(_, profile)| {
+                    fresh
+                        || !cache
+                            .get(&profile.dedup_key())
+                            .is_some_and(|result| result.proxy_fresh(ttl))
+                })
+                .map(|(_, profile)| profile.clone())
+                .collect();
+            if !pending.is_empty() {
+                let report = prober.run(&pending).await;
+                cache.merge_report(&report);
+            }
+            let mut rows = Vec::with_capacity(chosen.len());
+            for (number, profile) in &chosen {
+                let result = cache.get(&profile.dedup_key());
+                rows.push(json!({
+                    "number": number,
+                    "name": profile.name,
+                    "protocol": profile.protocol.as_str(),
+                    "state": vrt_core::probe::state_name(result),
+                    "tcp_ms": result.and_then(|r| r.tcp_ms),
+                    "proxy_ms": result.and_then(|r| r.proxy_ms),
+                    "udp_ms": result.and_then(|r| r.udp_ms),
+                    "http_status": result.and_then(|r| r.status),
+                    "error": result.and_then(|r| r.error.clone()),
+                    "age_secs": result.map(|r| r.age().as_secs()),
+                }));
+            }
+            cache.flush()?;
+            let measured = rows.iter().any(|row| !row["proxy_ms"].is_null());
+            emit(json!({"results": rows}), json_mode)?;
+            if !json_mode && !measured {
+                eprintln!(
+                    "no proxy latency was measured: check the core binaries, the URL and the timeout"
+                );
+            }
+            Ok(())
+        }
         Some(Command::CheckSplit { profile }) => {
             let profile = profile
                 .checked_sub(1)
@@ -335,6 +480,10 @@ fn acquire_tui_instance() -> Result<()> {
     use windows::core::PCWSTR;
 
     if another_tui_is_running() {
+        // A tray-bearing instance can show itself instead of being blocked.
+        if vrt_shell_windows::reveal_running_instance() {
+            bail!("VRT Connect is already running; its window has been brought to the front");
+        }
         bail!(
             "VRT Connect is already running from another copy; close the portable or installed client first"
         );
@@ -346,6 +495,9 @@ fn acquire_tui_instance() -> Result<()> {
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             let _ = CloseHandle(handle);
+        }
+        if vrt_shell_windows::reveal_running_instance() {
+            bail!("VRT Connect is already running; its window has been brought to the front");
         }
         bail!("VRT Connect is already running in this Windows session");
     }

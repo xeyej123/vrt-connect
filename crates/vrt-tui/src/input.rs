@@ -60,6 +60,10 @@ impl App {
                 self.change_setting(Setting::Mode, true, false)
             }
             (Page::Dashboard | Page::Profiles, KeyCode::Char('p')) => self.probe(),
+            (Page::Dashboard | Page::Profiles, KeyCode::Char('t')) => self.probe_visible(),
+            (Page::Dashboard | Page::Profiles, KeyCode::Char('h')) => {
+                self.hide_to_tray();
+            }
             (Page::Profiles, KeyCode::Enter) => self.select_profile(),
             (Page::Profiles, KeyCode::Char(' ')) => self.toggle_selected_group(),
             (Page::Profiles, KeyCode::Char('n')) => {
@@ -181,6 +185,16 @@ impl App {
         self.normalize_selection();
     }
     fn request_quit(&mut self) {
+        // Close to tray: the client's own quit action hides the window and keeps
+        // the session alive. The terminal host's own close button cannot be
+        // intercepted from a console process, so it still disconnects safely.
+        if self.settings.tray_close_to_tray
+            && self.tray.is_some()
+            && (self.session.is_some() || self.start.is_some())
+            && self.hide_to_tray()
+        {
+            return;
+        }
         if self.session.is_some() || self.start.is_some() || self.stop.is_some() {
             self.dialog = Some(Dialog::Confirm(Confirm::Quit));
         } else {
@@ -525,6 +539,28 @@ impl App {
                             .filter(|p| (1280..=9000).contains(p))
                             .ok_or(Text::InvalidValue)?
                     }
+                    Setting::CheckUrl => {
+                        if !vrt_core::probe::probe_url_ok(value.trim()) {
+                            return Err(Text::InvalidValue);
+                        }
+                        settings.latency_test_url = value.trim().to_owned();
+                    }
+                    Setting::CheckTimeout => {
+                        let ms = value
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|value| vrt_config::probe_timeout_valid(*value))
+                            .ok_or(Text::InvalidValue)?;
+                        settings.proxy_probe_timeout_ms = ms;
+                    }
+                    Setting::CheckParallel => {
+                        let parallel = value
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|value| vrt_config::probe_concurrency_valid(*value))
+                            .ok_or(Text::InvalidValue)?;
+                        settings.latency_test_concurrency = parallel;
+                    }
                     _ => return Err(Text::InvalidValue),
                 }
                 if !self.save(settings, Text::SettingsSaved) {
@@ -573,6 +609,13 @@ impl App {
             Setting::Ipv6 => settings.ipv6 = !settings.ipv6,
             Setting::LocalBypass => settings.bypass_local_network = !settings.bypass_local_network,
             Setting::AutoSelect => settings.auto_server_select = !settings.auto_server_select,
+            Setting::ProxyCheck => settings.proxy_latency_check = !settings.proxy_latency_check,
+            Setting::UdpCheck => settings.udp_latency_check = !settings.udp_latency_check,
+            Setting::TrayMinimize => {
+                settings.tray_minimize_to_tray = !settings.tray_minimize_to_tray
+            }
+            Setting::TrayClose => settings.tray_close_to_tray = !settings.tray_close_to_tray,
+            Setting::TrayEnabled => settings.tray_enabled = !settings.tray_enabled,
             Setting::Language => {
                 settings.language = if settings.language == Language::En {
                     Language::Ru
@@ -603,12 +646,21 @@ impl App {
                 }
                 return;
             }
-            Setting::Doh | Setting::Socks | Setting::Http | Setting::Mtu => {
+            Setting::Doh
+            | Setting::Socks
+            | Setting::Http
+            | Setting::Mtu
+            | Setting::CheckUrl
+            | Setting::CheckTimeout
+            | Setting::CheckParallel => {
                 if edit {
                     let current = match setting {
                         Setting::Doh => settings.doh_server,
                         Setting::Socks => settings.local_socks_port.to_string(),
                         Setting::Http => settings.local_http_port.to_string(),
+                        Setting::CheckUrl => settings.latency_test_url.clone(),
+                        Setting::CheckTimeout => settings.proxy_probe_timeout_ms.to_string(),
+                        Setting::CheckParallel => settings.latency_test_concurrency.to_string(),
                         _ => settings.tun_mtu.to_string(),
                     };
                     self.input(InputKind::Setting(setting), current);
@@ -616,10 +668,27 @@ impl App {
                 return;
             }
         }
+        // Toggling the tray takes effect immediately, without a restart.
+        if matches!(setting, Setting::TrayEnabled)
+            && self.save(settings.clone(), Text::SettingsSaved)
+        {
+            if settings.tray_enabled {
+                self.init_tray();
+            } else {
+                if let Some(mut tray) = self.tray.take() {
+                    tray.shutdown();
+                }
+                self.tray_events = None;
+                self.tray_pushed = None;
+                self.tray_hidden = false;
+            }
+            return;
+        }
         self.save(settings, Text::SettingsSaved);
     }
     pub fn setting_value(&self, setting: Setting) -> String {
         let settings = &self.settings;
+        let on_off = |value: bool| self.t(if value { Text::On } else { Text::Off }).to_owned();
         match setting {
             Setting::Core => settings
                 .preferred_core
@@ -661,6 +730,14 @@ impl App {
             Setting::Socks => settings.local_socks_port.to_string(),
             Setting::Http => settings.local_http_port.to_string(),
             Setting::Mtu => settings.tun_mtu.to_string(),
+            Setting::ProxyCheck => on_off(settings.proxy_latency_check),
+            Setting::UdpCheck => on_off(settings.udp_latency_check),
+            Setting::CheckUrl => settings.latency_test_url.clone(),
+            Setting::CheckTimeout => settings.proxy_probe_timeout_ms.to_string(),
+            Setting::CheckParallel => settings.latency_test_concurrency.to_string(),
+            Setting::TrayEnabled => on_off(settings.tray_enabled),
+            Setting::TrayMinimize => on_off(settings.tray_minimize_to_tray),
+            Setting::TrayClose => on_off(settings.tray_close_to_tray),
             Setting::Theme => self.theme.display_name.clone(),
             Setting::Language => if settings.language == Language::En {
                 "English"

@@ -8,7 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Auto Server Select: subscription nodes named "Авто/Auto/Самый быстрый" resolve at connect time to the fastest reachable server of their subscription (real TCP latency probes, country-scoped when the node name says a country, the node itself kept as the fallback). Settings → Auto Server Select toggles it; on by default.
+- Proxy latency check: a real HTTP/HTTPS request is measured through an isolated loopback proxy instead of a bare TCP connect. One short-lived core process carries up to 12 profiles, each behind its own `127.0.0.1` SOCKS inbound pinned to that profile's outbound, so nothing touches system routes, the system proxy or the active TUN and a check can run while a VPN session is connected. sing-box and Xray are both used, TCP-carried and UDP transports (including Hysteria2 and TUIC) are measured over the real tunnel, and a UDP round trip is relayed through the same proxy. Settings: check URL, timeout, parallelism, proxy and UDP toggles; `vrt check [numbers] [--url] [--timeout] [--parallel] [--fresh]`. Results are cached in `cache/latency.json` with a configurable lifetime.
+- Profiles and Dashboard now show TCP latency and proxy latency as separate columns, with `Timeout` or `Unavailable` for a server that did not answer and an age marker for a cached value. A TCP result is never presented as a proxy result.
+- Auto Server Select ranks candidates by measured proxy latency and reuses a cached measurement when it is still inside its lifetime; only when no proxy latency exists at all does it fall back to TCP, and the log and the connection line then say so explicitly.
+- System tray: a native Windows notification-area icon built from the brand ICO, with the VPN state as a color badge, a tooltip carrying the active server and the connection state, and a menu offering Show VRT Connect, Connect/Disconnect, the active server and Exit. Minimizing the terminal window hides it into the tray (Minimize to Tray), the client's own quit action can do the same (Close to Tray), a double click restores the existing window, and the icon is re-added after Explorer restarts. The tray lives in the same process as the session: no second instance, no second core, no polling loop and no repaints while hidden. Settings: System tray, Minimize to Tray, Close to Tray; `H` hides the window. Starting a second copy now brings the running window forward instead of only failing.
+
+### Changed
+
+- Auto Server Select: subscription nodes named "Авто/Auto/Самый быстрый" resolve at connect time to the fastest reachable server of their subscription (country-scoped when the node name says a country, the node itself kept as the fallback). The ranking now uses proxy latency through the isolated check proxy, with TCP only as a labelled fallback.
 
 ## [0.1.0-alpha.8] - Unreleased
 

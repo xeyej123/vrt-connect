@@ -4,6 +4,7 @@ pub mod config_gen;
 pub mod latency;
 pub mod local_network;
 pub mod metrics;
+pub mod probe;
 pub mod process;
 pub mod split;
 #[cfg(windows)]

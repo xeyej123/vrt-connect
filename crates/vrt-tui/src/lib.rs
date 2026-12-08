@@ -4,7 +4,10 @@ mod i18n;
 #[cfg(any(test, feature = "terminal-preview"))]
 pub mod preview;
 mod terminal;
+mod tray;
 mod view;
+
+pub use tray::badge_colors as tray_badge_colors;
 
 use std::{
     future::poll_fn,
@@ -71,7 +74,11 @@ async fn run_screen(
             app.image_flags = cell.is_some();
             let mut pictures = flags::Pictures::default();
             pictures.set_cell(cell);
-            interact(&mut screen, app, input, tick, pictures).await
+            // The tray runs in this process: the same session, the same core,
+            // no second instance and no polling.
+            app.init_tray();
+            let tray_events = app.take_tray_events();
+            interact(&mut screen, app, input, tick, pictures, tray_events).await
         }
         Err(error) => Err(error),
     };
@@ -93,6 +100,7 @@ async fn interact(
     mut input: impl FnMut(&mut App, &Hits, Event, &mut Click) -> bool,
     mut update: impl AsyncFnMut(&mut App) -> bool,
     mut pictures: flags::Pictures,
+    mut tray_events: Option<tokio::sync::mpsc::UnboundedReceiver<vrt_shell_windows::TrayEvent>>,
 ) -> io::Result<()> {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(150));
@@ -101,21 +109,26 @@ async fn interact(
     let mut hits = Hits::default();
     let mut dirty = true;
     let mut uptime = None;
+    use vrt_shell_windows::TrayEvent;
     while !app.quit {
         let graphics = app.image_flags
             && (matches!(app.page, app::Page::Dashboard | app::Page::Profiles)
                 || pictures.has_visible());
-        if let Some((next_hits, rebuilt)) = screen.paint_with(
-            dirty,
-            graphics,
-            &mut pictures,
-            |pictures, frame, rebuilt| {
-                let hits = view::draw(frame, app);
-                pictures.erase(&hits.1, rebuilt, &mut io::stdout().lock())?;
-                Ok(hits)
-            },
-            |pictures, hits, backend| pictures.paint(&hits.1, backend),
-        )? {
+        // A window nobody can see is not worth repainting: while it is hidden in
+        // the tray the client renders nothing and writes nothing.
+        if !app.tray_hidden
+            && let Some((next_hits, rebuilt)) = screen.paint_with(
+                dirty,
+                graphics,
+                &mut pictures,
+                |pictures, frame, rebuilt| {
+                    let hits = view::draw(frame, app);
+                    pictures.erase(&hits.1, rebuilt, &mut io::stdout().lock())?;
+                    Ok(hits)
+                },
+                |pictures, hits, backend| pictures.paint(&hits.1, backend),
+            )?
+        {
             hits = next_hits;
             if rebuilt {
                 last_click = None;
@@ -125,7 +138,7 @@ async fn interact(
         tokio::select! {
             _ = tick.tick() => {
                 dirty = update(app).await;
-                let visible_uptime = (app.page == app::Page::Dashboard)
+                let visible_uptime = (app.page == app::Page::Dashboard && !app.tray_hidden)
                     .then(|| app.session.as_ref().map(|session| session.started.elapsed().as_secs())).flatten();
                 dirty |= visible_uptime != uptime;
                 uptime = visible_uptime;
@@ -154,6 +167,22 @@ async fn interact(
                     if let Some(next) = pending {
                         event = next;
                     } else { break; }
+                }
+            }
+            tray_event = async {
+                match tray_events.as_mut() {
+                    Some(receiver) => receiver.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match tray_event {
+                    Some(TrayEvent::Show) => {
+                        app.show_from_tray();
+                        dirty = true;
+                    }
+                    Some(TrayEvent::Hidden) => dirty = true,
+                    Some(other) => app.handle_tray_event(other),
+                    None => {}
                 }
             }
         }
@@ -539,5 +568,208 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.store.list().len(), 1);
         assert_eq!(app.status(), Text::Offline);
+    }
+
+    /// The Profiles table must show TCP and proxy latency as separate columns,
+    /// and label a server that never answered instead of inventing a number.
+    #[test]
+    fn profiles_show_tcp_and_proxy_latency_as_separate_measurements() {
+        use vrt_core::probe::{ERROR_TIMEOUT, ProbeResult};
+
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        let key = app.profiles[0].dedup_key();
+        app.probes.insert(
+            key.clone(),
+            ProbeResult {
+                at: vrt_core::probe::ProbeResult::now(),
+                tcp_at: vrt_core::probe::ProbeResult::now(),
+                proxy_at: vrt_core::probe::ProbeResult::now(),
+                tcp_ms: Some(11),
+                udp_at: 0,
+                proxy_ms: Some(148),
+                udp_ms: Some(131),
+                status: Some(204),
+                error: None,
+            },
+        );
+        app.set_page(Page::Profiles);
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("11 ms"), "{screen}");
+        assert!(screen.contains("148 ms"), "{screen}");
+        // Both column titles are present in the active language.
+        assert!(screen.contains("TCP latency") && screen.contains("Proxy latency"));
+
+        // A silent server is labelled, never shown as a fast one.
+        app.probes.insert(
+            key.clone(),
+            ProbeResult {
+                at: vrt_core::probe::ProbeResult::now(),
+                error: Some(ERROR_TIMEOUT.to_owned()),
+                ..Default::default()
+            },
+        );
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("Timeout"), "{screen}");
+        assert!(!screen.contains(" 0 ms"), "{screen}");
+
+        app.settings.language = Language::Ru;
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("Тайм-аут"), "{screen}");
+    }
+
+    #[test]
+    fn stale_proxy_values_still_render_and_report_their_age() {
+        use vrt_core::probe::ProbeResult;
+
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        let key = app.profiles[0].dedup_key();
+        app.probes.insert(
+            key,
+            ProbeResult {
+                at: vrt_core::probe::ProbeResult::now() - 3_600,
+                proxy_at: vrt_core::probe::ProbeResult::now() - 3_600,
+                proxy_ms: Some(90),
+                ..Default::default()
+            },
+        );
+        app.set_page(Page::Profiles);
+        // Row 0 is the subscription group; the server is the row below it.
+        app.tables[Page::Profiles.index()].select(Some(1));
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        // The cache lifetime is 900 s by default: the row marks the value stale.
+        assert!(screen.contains("from cache"), "{screen}");
+        assert!(screen.contains("60 min"), "{screen}");
+    }
+
+    #[tokio::test]
+    async fn check_keys_start_a_proxy_pass_and_persist_the_new_settings() {
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Profiles);
+        let key = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+
+        // T starts a batch pass over the visible servers.
+        key(&mut app, KeyCode::Char('t'));
+        assert!(app.is_checking());
+        assert_eq!(app.probe_progress, Some((0, 1)));
+        // The fixture has no core binaries, so the pass reports no-core and
+        // never a fabricated latency.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while app.is_checking() {
+                app.tick().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the check finishes");
+        let result = app.probes.values().next().expect("one profile measured");
+        assert_eq!(result.proxy_ms, None);
+        assert_eq!(
+            result.error.as_deref(),
+            Some(vrt_core::probe::ERROR_NO_CORE)
+        );
+        // A finished pass clears its progress line.
+        assert_eq!(app.probe_progress, None);
+
+        // Settings: toggles and validated edits.
+        app.set_page(Page::Settings);
+        let row = |setting: Setting| {
+            Setting::ALL
+                .iter()
+                .position(|value| *value == setting)
+                .unwrap()
+        };
+        app.tables[Page::Settings.index()].select(Some(row(Setting::ProxyCheck)));
+        key(&mut app, KeyCode::Enter);
+        assert!(!storage.load_settings().unwrap().proxy_latency_check);
+        key(&mut app, KeyCode::Enter);
+        assert!(storage.load_settings().unwrap().proxy_latency_check);
+
+        app.tables[Page::Settings.index()].select(Some(row(Setting::TrayMinimize)));
+        key(&mut app, KeyCode::Enter);
+        assert!(!storage.load_settings().unwrap().tray_minimize_to_tray);
+
+        app.tables[Page::Settings.index()].select(Some(row(Setting::CheckTimeout)));
+        key(&mut app, KeyCode::Enter);
+        for _ in 0..12 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        app.paste("999999");
+        key(&mut app, KeyCode::Enter);
+        // Out of range is refused, not clamped into the stored settings.
+        assert_eq!(
+            storage.load_settings().unwrap().proxy_probe_timeout_ms,
+            5_000
+        );
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Enter);
+        // The editor opens with the stored value: clear it before typing.
+        for _ in 0..12 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        app.paste("7000");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            storage.load_settings().unwrap().proxy_probe_timeout_ms,
+            7_000
+        );
+
+        app.tables[Page::Settings.index()].select(Some(row(Setting::CheckUrl)));
+        key(&mut app, KeyCode::Enter);
+        for _ in 0..40 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        app.paste("ftp://unusable.invalid");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            storage.load_settings().unwrap().latency_test_url,
+            "https://www.gstatic.com/generate_204"
+        );
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Enter);
+        for _ in 0..40 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        app.paste("https://example.com/generate_204");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            storage.load_settings().unwrap().latency_test_url,
+            "https://example.com/generate_204"
+        );
+    }
+
+    #[test]
+    fn tray_only_languages_and_state_helpers_stay_localized() {
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        for language in [Language::En, Language::Ru] {
+            app.settings.language = language;
+            for text in [
+                Text::ProxyLatency,
+                Text::UdpLatency,
+                Text::ProbeTimeout,
+                Text::ProbeUnavailable,
+                Text::ProbeTcpOnly,
+                Text::ProbeCached,
+                Text::MinimizeToTray,
+                Text::CloseToTray,
+                Text::TrayEnabled,
+                Text::TrayShow,
+                Text::TrayExit,
+                Text::TrayHidden,
+                Text::AutoViaProxy,
+                Text::AutoViaTcp,
+            ] {
+                let rendered = app.t(text);
+                assert!(!rendered.is_empty());
+                assert_ne!(rendered, "?");
+            }
+        }
+        // The key hints advertise the new actions in both languages.
+        assert!(app.t(Text::ProfileKeys).contains('T') && app.t(Text::ProfileKeys).contains('H'));
+        let ru = i18n::get(Language::Ru, Text::ProfileKeys);
+        assert!(ru.contains("Проверка") && ru.contains("трей"), "{ru}");
     }
 }

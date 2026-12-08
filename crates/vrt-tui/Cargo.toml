@@ -22,10 +22,12 @@ tokio.workspace = true
 vrt-config.workspace = true
 vrt-core.workspace = true
 vrt-network-windows.workspace = true
+vrt-shell-windows.workspace = true
 vrt-protocols.workspace = true
 vrt-themes.workspace = true
 vrt-subscriptions.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 unicode-width.workspace = true
 unicode-segmentation = "1.13"
 

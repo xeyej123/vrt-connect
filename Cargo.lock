@@ -1991,7 +1991,9 @@ dependencies = [
  "vrt-core",
  "vrt-network-windows",
  "vrt-protocols",
+ "vrt-shell-windows",
  "vrt-subscriptions",
+ "vrt-themes",
  "vrt-tui",
  "windows",
 ]
@@ -2018,6 +2020,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
  "vrt-config",
  "vrt-network-windows",
  "vrt-protocols",
@@ -2048,6 +2051,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "vrt-shell-windows"
+version = "0.1.0-alpha.8"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "tracing",
+ "windows",
 ]
 
 [[package]]
@@ -2090,12 +2103,14 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tokio",
+ "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.0",
  "vrt-config",
  "vrt-core",
  "vrt-network-windows",
  "vrt-protocols",
+ "vrt-shell-windows",
  "vrt-subscriptions",
  "vrt-themes",
 ]

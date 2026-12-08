@@ -16,9 +16,11 @@ use vrt_core::{
     BackendError, CoreManager, RunningCore,
     local_network::{self, LocalNetwork},
     metrics::{ConnectionSnapshot, MetricsClient, TrafficSnapshot, rates},
+    probe::{ProbeCache, ProbeResult, ProbeUpdate, Prober},
 };
 use vrt_network_windows::ProcessInfo;
 use vrt_protocols::{Protocol, ServerProfile};
+use vrt_shell_windows::{Tray, TrayEvent, TrayLabels, TrayState};
 use vrt_subscriptions::{
     SubscriptionFetcher, SubscriptionStore, fetch::FetchError, store::StoreError,
 };
@@ -27,6 +29,7 @@ use vrt_themes::{Palette, Theme};
 use crate::{
     flags::{self, FlagStyle},
     i18n::{self, Text},
+    tray::badge_colors,
 };
 
 #[path = "input.rs"]
@@ -141,7 +144,7 @@ pub enum ProfileRow {
     Server(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
     Core,
     Mode,
@@ -153,12 +156,20 @@ pub enum Setting {
     Socks,
     Http,
     Mtu,
+    ProxyCheck,
+    UdpCheck,
+    CheckUrl,
+    CheckTimeout,
+    CheckParallel,
+    TrayEnabled,
+    TrayMinimize,
+    TrayClose,
     Theme,
     Language,
     Flags,
 }
 impl Setting {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 21] = [
         Self::Core,
         Self::Mode,
         Self::Dns,
@@ -169,6 +180,14 @@ impl Setting {
         Self::Socks,
         Self::Http,
         Self::Mtu,
+        Self::ProxyCheck,
+        Self::UdpCheck,
+        Self::CheckUrl,
+        Self::CheckTimeout,
+        Self::CheckParallel,
+        Self::TrayEnabled,
+        Self::TrayMinimize,
+        Self::TrayClose,
         Self::Theme,
         Self::Language,
         Self::Flags,
@@ -185,6 +204,14 @@ impl Setting {
             Self::Socks => Text::Socks,
             Self::Http => Text::Http,
             Self::Mtu => Text::Mtu,
+            Self::ProxyCheck => Text::ProxyCheck,
+            Self::UdpCheck => Text::UdpCheck,
+            Self::CheckUrl => Text::CheckUrl,
+            Self::CheckTimeout => Text::CheckTimeout,
+            Self::CheckParallel => Text::CheckParallel,
+            Self::TrayEnabled => Text::TrayEnabled,
+            Self::TrayMinimize => Text::MinimizeToTray,
+            Self::TrayClose => Text::CloseToTray,
             Self::Theme => Text::Theme,
             Self::Language => Text::Language,
             Self::Flags => Text::FlagStyle,
@@ -273,11 +300,19 @@ pub struct Session {
     pub mode: RoutingMode,
     pub started: Instant,
     pub endpoint: String,
+    /// How Auto Server Select measured the chosen node, when it ran.
+    pub auto: Option<(u64, vrt_core::auto_select::Basis)>,
     metrics: MetricsClient,
 }
 type Observation = (TrafficSnapshot, Option<Vec<ConnectionSnapshot>>);
 type SubscriptionResult = (Option<SubscriptionStore>, Result<Text, Text>);
 type FileResult = (PathBuf, io::Result<Vec<FileEntry>>);
+/// A session plus the latency measurements taken while resolving it.
+struct Started {
+    session: Session,
+    probes: HashMap<String, ProbeResult>,
+}
+type StartResult = Result<Started, Text>;
 
 pub struct App {
     pub page: Page,
@@ -294,7 +329,8 @@ pub struct App {
     /// Connected local subnets shown on the Settings page; None when detection failed.
     pub local_networks: Option<Vec<LocalNetwork>>,
     pub sort: Sort,
-    pub latencies: HashMap<String, u64>,
+    /// Last measurement per profile, merged from the persisted cache.
+    pub probes: HashMap<String, ProbeResult>,
     pub log_search: String,
     pub log_filter: Option<Level>,
     pub entries: VecDeque<Entry>,
@@ -308,12 +344,20 @@ pub struct App {
     pub quit: bool,
     manager: CoreManager,
     storage: Storage,
-    start: Option<JoinHandle<Result<Session, Text>>>,
+    start: Option<JoinHandle<StartResult>>,
     stop: Option<JoinHandle<bool>>,
     reconnect_after_stop: Option<String>,
     observe: Option<JoinHandle<Option<Observation>>>,
     subscription: Option<JoinHandle<SubscriptionResult>>,
-    latency: Option<JoinHandle<(String, Option<u64>)>>,
+    probe: Option<JoinHandle<vrt_core::probe::Report>>,
+    probe_updates: Option<tokio::sync::mpsc::UnboundedReceiver<ProbeUpdate>>,
+    pub probe_progress: Option<(usize, usize)>,
+    probe_cache: ProbeCache,
+    tray: Option<Tray>,
+    tray_events: Option<tokio::sync::mpsc::UnboundedReceiver<TrayEvent>>,
+    /// Last state pushed to the tray, so an unchanged tick sends nothing.
+    tray_pushed: Option<(TrayState, String)>,
+    pub(crate) tray_hidden: bool,
     files: Option<JoinHandle<FileResult>>,
     processes: Option<JoinHandle<Result<Vec<ProcessInfo>, Text>>>,
     next_sample: Instant,
@@ -339,6 +383,9 @@ impl App {
         let theme = loaded.unwrap_or_else(|_| themes[0].clone());
         let flag_style = FlagStyle::from_str(&settings.flag_style).unwrap_or(FlagStyle::Image);
         let profiles = store.all_servers();
+        let probe_cache = ProbeCache::open(&storage);
+        // Earlier measurements stay visible; the rows mark their own age.
+        let probes = probe_cache.snapshot().clone();
         let mut app = Self {
             page: Page::Dashboard,
             tables: std::array::from_fn(|_| TableState::default()),
@@ -353,7 +400,7 @@ impl App {
             split_domains: false,
             local_networks: None,
             sort: Sort::Name,
-            latencies: HashMap::new(),
+            probes,
             log_search: String::new(),
             log_filter: None,
             entries: VecDeque::new(),
@@ -372,7 +419,14 @@ impl App {
             reconnect_after_stop: None,
             observe: None,
             subscription: None,
-            latency: None,
+            probe: None,
+            probe_updates: None,
+            probe_progress: None,
+            probe_cache,
+            tray: None,
+            tray_events: None,
+            tray_pushed: None,
+            tray_hidden: false,
             files: None,
             processes: None,
             next_sample: Instant::now(),
@@ -487,9 +541,11 @@ impl App {
                     Sort::Name => (0, String::new(), name),
                     Sort::Protocol => (0, profile.protocol.as_str().to_owned(), name),
                     Sort::Latency => (
-                        self.latencies
+                        // Ranking follows proxy latency; TCP only when no proxy
+                        // value exists for that node.
+                        self.probes
                             .get(&profile.dedup_key())
-                            .copied()
+                            .and_then(|result| result.rank_ms().or(result.tcp_ms))
                             .unwrap_or(u64::MAX),
                         String::new(),
                         name,
@@ -696,8 +752,151 @@ impl App {
             false
         }
     }
+    /// True while a latency check pass is running.
+    pub fn is_checking(&self) -> bool {
+        self.probe.is_some()
+    }
+
     pub fn cycle_flag_style(&mut self) {
         self.set_flag_style(self.flag_style.next());
+    }
+
+    /// Localized tray strings built from the current language, session and theme.
+    fn tray_labels(&self) -> TrayLabels {
+        let server = self
+            .session
+            .as_ref()
+            .map(|session| session.profile.name.clone())
+            .or_else(|| self.selected_profile().map(|profile| profile.name.clone()));
+        let active = match server {
+            Some(name) => format!(
+                "{}: {}",
+                self.t(Text::TrayServer),
+                flags::strip_emoji_flag(&name).trim()
+            ),
+            None => self.t(Text::TrayActiveNone).to_owned(),
+        };
+        let tooltip = format!("VRT Connect\n{active}\n{}", self.t(self.status()));
+        TrayLabels {
+            show: self.t(Text::TrayShow).to_owned(),
+            connect: self.t(Text::Connect).to_owned(),
+            disconnect: self.t(Text::Disconnect).to_owned(),
+            active_server: active,
+            exit: self.t(Text::TrayExit).to_owned(),
+            tooltip,
+        }
+    }
+
+    fn tray_state(&self) -> TrayState {
+        match self.status() {
+            Text::Online => TrayState::Online,
+            Text::Starting => TrayState::Connecting,
+            Text::Stopping => TrayState::Disconnecting,
+            _ => TrayState::Offline,
+        }
+    }
+
+    /// Start the notification-area icon. Called once before the first draw.
+    pub fn init_tray(&mut self) {
+        if !self.settings.tray_enabled || self.tray.is_some() {
+            return;
+        }
+        match Tray::spawn(
+            self.tray_labels(),
+            badge_colors(&self.theme.palette),
+            self.settings.tray_minimize_to_tray,
+        ) {
+            Ok((tray, events)) => {
+                match vrt_shell_windows::detect_terminal() {
+                    Some(window) => tray.set_target(Some(window.raw())),
+                    None => self.event(Level::Info, Text::TrayHostLimited),
+                }
+                self.tray_pushed = None;
+                self.tray = Some(tray);
+                self.tray_events = Some(events);
+            }
+            Err(error) => {
+                tracing::debug!(error = %error, "the notification area is unavailable");
+                self.event(Level::Warn, Text::TrayUnavailable);
+            }
+        }
+    }
+
+    /// Hand the event stream to the caller's select loop.
+    pub fn take_tray_events(&mut self) -> Option<tokio::sync::mpsc::UnboundedReceiver<TrayEvent>> {
+        self.tray_events.take()
+    }
+
+    /// Push the session state to the icon. An unchanged tick sends nothing, so
+    /// the tray costs nothing while the client is idle.
+    pub fn sync_tray(&mut self) {
+        if self.tray.is_none() {
+            return;
+        }
+        let state = self.tray_state();
+        let labels = self.tray_labels();
+        let colors = badge_colors(&self.theme.palette);
+        let minimize = self.settings.tray_minimize_to_tray;
+        let signature = (state, labels.tooltip.clone());
+        if self.tray_pushed.as_ref() == Some(&signature) {
+            return;
+        }
+        if let Some(tray) = self.tray.as_ref() {
+            tray.set_state(state);
+            tray.set_labels(labels, colors);
+            tray.set_minimize_to_tray(minimize);
+        }
+        self.tray_pushed = Some(signature);
+    }
+
+    /// Hide the terminal window. The VPN session and its core keep running.
+    pub fn hide_to_tray(&mut self) -> bool {
+        if self.tray.is_none() {
+            self.event(Level::Warn, Text::TrayUnavailable);
+            return false;
+        }
+        let hidden = self.tray.as_ref().is_some_and(|tray| tray.hide());
+        if hidden {
+            self.tray_hidden = true;
+            self.event(Level::Info, Text::TrayHidden);
+            return true;
+        }
+        // The window handle went away: re-detect before the next attempt.
+        match vrt_shell_windows::detect_terminal() {
+            Some(window) => {
+                if let Some(tray) = self.tray.as_ref() {
+                    tray.set_target(Some(window.raw()));
+                }
+            }
+            None => self.event(Level::Warn, Text::TrayHostLimited),
+        }
+        false
+    }
+
+    pub fn show_from_tray(&mut self) {
+        let shown = self.tray.as_ref().is_some_and(|tray| tray.show());
+        if shown {
+            self.tray_hidden = false;
+        }
+    }
+
+    pub fn handle_tray_event(&mut self, event: TrayEvent) {
+        match event {
+            TrayEvent::Show => self.show_from_tray(),
+            TrayEvent::ConnectToggle => {
+                if self.session.is_some() {
+                    self.disconnect();
+                } else {
+                    self.connect();
+                }
+            }
+            // Exit always disconnects: the shutdown path restores the network.
+            TrayEvent::Exit => {
+                self.quit = true;
+            }
+            // Minimize-to-tray hid the window outside the TUI key path.
+            TrayEvent::Hidden => self.tray_hidden = true,
+        }
     }
     pub fn connect(&mut self) {
         if self.session.is_some() || self.start.is_some() || self.stop.is_some() {
@@ -721,22 +920,38 @@ impl App {
             Vec::new()
         };
         if !auto_candidates.is_empty() {
-            self.event(Level::Info, Text::AutoProbe);
+            self.event(
+                Level::Info,
+                if settings.proxy_latency_check {
+                    Text::ProbeProxyStarted
+                } else {
+                    Text::AutoProbe
+                },
+            );
         }
+        // The check reuses the latency cache so a node measured moments ago is
+        // not probed again on every connect.
+        let cache = self.probe_cache.clone_snapshot();
+        let prober = Prober::from_manager(&self.manager, &settings);
         self.event(Level::Info, Text::Starting);
         self.start = Some(tokio::spawn(async move {
             let mut profile = profile;
-            let mut auto_ms: Option<u64> = None;
-            if !auto_candidates.is_empty()
-                && let Some((fastest, elapsed)) = vrt_core::auto_select::pick_fastest(
+            let mut auto: Option<(u64, vrt_core::auto_select::Basis)> = None;
+            let mut probes = HashMap::new();
+            if !auto_candidates.is_empty() {
+                let mut store = ProbeCache::from_snapshot(cache);
+                if let Some(selection) = vrt_core::auto_select::select(
                     &auto_candidates,
-                    settings.latency_test_concurrency,
-                    vrt_core::auto_select::PROBE_TIMEOUT,
+                    &prober,
+                    &mut store,
+                    prober.config.timeout,
                 )
                 .await
-            {
-                auto_ms = Some(elapsed.as_millis() as u64);
-                profile = fastest;
+                {
+                    auto = Some((selection.latency, selection.basis));
+                    profile = selection.profile;
+                }
+                probes = store.into_entries();
             }
             let tun = settings.routing_mode == RoutingMode::Tun;
             let mode = if tun {
@@ -805,25 +1020,35 @@ impl App {
                     settings.local_socks_port, settings.local_http_port
                 )
             };
-            let endpoint = match auto_ms {
-                Some(ms) => format!(
-                    "{} · {ms} {} · {endpoint}",
-                    profile.name,
-                    if settings.language == Language::Ru {
-                        "мс"
-                    } else {
-                        "ms"
-                    }
-                ),
+            let unit = if settings.language == Language::Ru {
+                "мс"
+            } else {
+                "ms"
+            };
+            let endpoint = match auto {
+                Some((ms, basis)) => {
+                    // Technical unit labels only: never present a TCP ping as a
+                    // proxy result.
+                    let source = match basis {
+                        vrt_core::auto_select::Basis::ProxyMeasured => "proxy",
+                        vrt_core::auto_select::Basis::ProxyCached => "proxy · cache",
+                        vrt_core::auto_select::Basis::TcpFallback => "TCP",
+                    };
+                    format!("{} · {ms} {unit} · {source} · {endpoint}", profile.name)
+                }
                 None => endpoint,
             };
-            Ok(Session {
-                core,
-                profile,
-                mode,
-                started: Instant::now(),
-                endpoint,
-                metrics,
+            Ok(Started {
+                session: Session {
+                    core,
+                    profile,
+                    mode,
+                    started: Instant::now(),
+                    endpoint,
+                    auto,
+                    metrics,
+                },
+                probes,
             })
         }));
     }
@@ -869,8 +1094,8 @@ impl App {
         if let Some(starting) = self.start.take() {
             self.event(Level::Info, Text::Stopping);
             self.stop = Some(tokio::spawn(async move {
-                if let Ok(Ok(session)) = starting.await {
-                    session.core.stop().await.is_ok()
+                if let Ok(Ok(started)) = starting.await {
+                    started.session.core.stop().await.is_ok()
                 } else {
                     true
                 }
@@ -893,11 +1118,8 @@ impl App {
         self.connections = None;
         self.metrics_unavailable = false;
     }
+    /// Check the selected profile through an isolated proxy.
     fn probe(&mut self) {
-        if self.latency.is_some() {
-            self.event(Level::Warn, Text::Busy);
-            return;
-        }
         let profile = if self.page == Page::Profiles {
             self.row_profile()
         } else {
@@ -906,15 +1128,44 @@ impl App {
                 .map(|session| &session.profile)
                 .or_else(|| self.selected_profile())
         };
-        let Some(profile) = profile else {
+        let Some(profile) = profile.cloned() else {
             self.event(Level::Warn, Text::NoProfiles);
             return;
         };
-        let (id, host, port) = (profile.dedup_key(), profile.address.clone(), profile.port);
-        self.event(Level::Info, Text::ProbeStarted);
-        self.latency = Some(tokio::spawn(async move {
-            let elapsed = vrt_core::latency::probe_tcp(&host, port, Duration::from_secs(5)).await;
-            (id, elapsed.map(|duration| duration.as_millis() as u64))
+        self.start_probe(vec![profile], Text::ProbeProxyStarted);
+    }
+    /// Check every profile listed on the Profiles page.
+    fn probe_visible(&mut self) {
+        let targets: Vec<ServerProfile> = self
+            .profile_rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                ProfileRow::Server(index) => self.profiles.get(index).cloned(),
+                ProfileRow::Group(_) => None,
+            })
+            .collect();
+        self.start_probe(targets, Text::ProbeBatchStarted);
+    }
+    fn start_probe(&mut self, targets: Vec<ServerProfile>, started: Text) {
+        if self.is_checking() {
+            self.event(Level::Warn, Text::Busy);
+            return;
+        }
+        if targets.is_empty() {
+            self.event(Level::Warn, Text::NoProfiles);
+            return;
+        }
+        let prober = Prober::from_manager(&self.manager, &self.settings);
+        if prober.config.fell_back_to_default(&self.settings) {
+            self.event(Level::Warn, Text::UrlInvalid);
+        }
+        let total = targets.len();
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        self.probe_updates = Some(receiver);
+        self.probe_progress = Some((0, total));
+        self.event(Level::Info, started);
+        self.probe = Some(tokio::spawn(async move {
+            prober.run_with_sink(&targets, Some(&sender)).await
         }));
     }
     pub async fn tick(&mut self) -> bool {
@@ -922,10 +1173,30 @@ impl App {
         if let Some(task) = finished(&mut self.start) {
             changed = true;
             match task.await.unwrap_or(Err(Text::StartFailed)) {
-                Ok(session) => {
-                    self.session = Some(session);
+                Ok(started) => {
+                    let Started { session, probes } = started;
+                    for (id, result) in probes {
+                        self.probe_cache.record(&id, &result);
+                        self.probes.insert(id, result);
+                    }
+                    // The basis of an automatic choice is reported, not hidden.
+                    match session.auto {
+                        Some((_, vrt_core::auto_select::Basis::ProxyMeasured)) => {
+                            self.event(Level::Info, Text::AutoViaProxy)
+                        }
+                        Some((_, vrt_core::auto_select::Basis::ProxyCached)) => {
+                            self.event(Level::Info, Text::AutoViaCache)
+                        }
+                        Some((_, vrt_core::auto_select::Basis::TcpFallback)) => {
+                            self.event(Level::Warn, Text::AutoViaTcp)
+                        }
+                        None => {}
+                    }
+                    let _ = self.probe_cache.flush();
                     self.next_sample = Instant::now();
-                    self.event(Level::Info, Text::Connected);
+                    let message = Text::Connected;
+                    self.session = Some(session);
+                    self.event(Level::Info, message);
                 }
                 Err(error) => self.event(Level::Error, error),
             }
@@ -1017,20 +1288,46 @@ impl App {
                 Err(_) => self.event(Level::Error, Text::SubFailed),
             }
         }
-        if let Some(task) = finished(&mut self.latency) {
+        // Streamed results update the rows while the check is still running.
+        if let Some(receiver) = self.probe_updates.as_mut() {
+            let mut applied = false;
+            while let Ok(update) = receiver.try_recv() {
+                applied = true;
+                match update {
+                    ProbeUpdate::Measured(id, result) => {
+                        self.probe_cache.record(&id, &result);
+                        self.probes.insert(id, result);
+                    }
+                    ProbeUpdate::Progress { done, total } => {
+                        self.probe_progress = Some((done, total));
+                    }
+                }
+            }
+            changed |= applied;
+        }
+        if let Some(task) = finished(&mut self.probe) {
             changed = true;
+            self.probe_updates = None;
+            self.probe_progress = None;
             match task.await {
-                Ok((id, Some(ms))) => {
-                    self.latencies.insert(id, ms);
-                    self.event(Level::Info, Text::ProbeDone);
+                Ok(report) => {
+                    self.probe_cache.merge_report(&report);
+                    for (id, result) in &report.results {
+                        self.probes.insert(id.clone(), result.clone());
+                    }
+                    if let Err(error) = self.probe_cache.flush() {
+                        tracing::warn!(error = %error, "the latency cache could not be saved");
+                    }
+                    if report.proxy_measured > 0 {
+                        self.event(Level::Info, Text::ProbeProxyDone);
+                    } else {
+                        self.event(Level::Warn, Text::ProbeProxyFailed);
+                    }
                 }
-                Ok((id, None)) => {
-                    self.latencies.remove(&id);
-                    self.event(Level::Warn, Text::ProbeFailed);
-                }
-                Err(_) => self.event(Level::Warn, Text::ProbeFailed),
+                Err(_) => self.event(Level::Warn, Text::ProbeProxyFailed),
             }
         }
+        self.sync_tray();
         if let Some(task) = finished(&mut self.files) {
             let result = task.await;
             if matches!(
@@ -1083,8 +1380,13 @@ impl App {
         if let Some(task) = self.subscription.take() {
             task.abort();
         }
-        if let Some(task) = self.latency.take() {
+        if let Some(task) = self.probe.take() {
             task.abort();
+        }
+        self.probe_updates = None;
+        self.probe_progress = None;
+        if let Err(error) = self.probe_cache.flush() {
+            tracing::warn!(error = %error, "the latency cache could not be saved");
         }
         if let Some(task) = self.files.take() {
             task.abort();
@@ -1101,8 +1403,8 @@ impl App {
         if let Some(mut task) = self.start.take() {
             tokio::select! {
                 result = &mut task => {
-                    if let Ok(Ok(session)) = result {
-                        self.session = Some(session);
+                    if let Ok(Ok(started)) = result {
+                        self.session = Some(started.session);
                     }
                 }
                 _ = tokio::time::sleep(SHUTDOWN_START_GRACE) => {
@@ -1133,6 +1435,14 @@ impl App {
                 }
             }
         }
+        // Bring the terminal window back before the icon disappears, so the
+        // user is never left with a hidden window and no way to reach it.
+        self.show_from_tray();
+        if let Some(mut tray) = self.tray.take() {
+            tray.shutdown();
+        }
+        self.tray_events = None;
+        self.tray_pushed = None;
         Ok(())
     }
 }

@@ -10,9 +10,11 @@ use ratatui::{
         Table, TableState, Wrap,
     },
 };
+use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use vrt_config::{RouteAction, SplitMode};
+use vrt_core::probe::state_name;
 use vrt_themes::Rgb;
 
 use crate::{
@@ -59,6 +61,18 @@ impl Hits {
             .rev()
             .find(|(area, _)| area.contains((x, y).into()))
             .map(|(_, hit)| *hit)
+    }
+}
+
+/// Localized label for a probe state tag produced by vrt-core. The tags stay in
+/// the core, the wording stays in the i18n table.
+fn probe_state_text(tag: &str) -> Text {
+    match tag {
+        "ok" => Text::ProbeProxyDone,
+        "timeout" => Text::ProbeTimeout,
+        "tcp-only" => Text::ProbeTcpOnly,
+        "no-core" | "insecure" | "invalid-url" | "unavailable" => Text::ProbeUnavailable,
+        _ => Text::Na,
     }
 }
 
@@ -389,15 +403,39 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
             .map(|n| format!("{}/s", bytes(n as u64)))
             .unwrap_or_else(|| app.t(Text::Na).into())
     };
-    let latency = profile.and_then(|p| app.latencies.get(&p.dedup_key()));
+    let measured = profile.and_then(|p| app.probes.get(&p.dedup_key()));
+    let ttl = Duration::from_secs(app.settings.probe_cache_ttl_secs);
+    let value = |column: Option<u64>, fresh: bool| match (column, fresh) {
+        (Some(ms), true) => format!("{ms} ms"),
+        // Out of date numbers are shown muted elsewhere; here they read as N/A.
+        _ if measured.is_some_and(|result| result.is_timeout()) => {
+            app.t(Text::ProbeTimeout).to_owned()
+        }
+        _ if measured.is_some_and(|result| result.error.is_some()) => {
+            app.t(Text::ProbeUnavailable).to_owned()
+        }
+        _ => app.t(Text::Na).into(),
+    };
     let values = [
         (Text::Download, speed(app.speeds.1)),
         (Text::Upload, speed(app.speeds.0)),
         (
             Text::Latency,
-            latency
-                .map(|n| format!("{n} ms"))
-                .unwrap_or_else(|| app.t(Text::Na).into()),
+            value(
+                measured
+                    .filter(|result| result.tcp_fresh(ttl))
+                    .and_then(|result| result.tcp_ms),
+                true,
+            ),
+        ),
+        (
+            Text::ProxyLatency,
+            value(
+                measured
+                    .filter(|result| result.proxy_fresh(ttl))
+                    .and_then(|result| result.proxy_ms),
+                true,
+            ),
         ),
         (
             Text::Memory,
@@ -650,13 +688,26 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                     String::new()
                 }
             ))];
-            data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
+            let latency_width = if compact { 7 } else { 11 };
+            let proxy_width = if compact { 8 } else { 15 };
+            data.header = vec![
+                "",
+                t(Text::Server),
+                t(Text::Protocol),
+                t(Text::Latency),
+                t(Text::ProxyLatency),
+            ];
             data.widths = vec![
                 C::Length(flags::COLUMN),
                 C::Min(8),
                 C::Length(if compact { 10 } else { 14 }),
-                C::Length(if compact { 8 } else { 16 }),
+                C::Length(latency_width),
+                C::Length(proxy_width),
             ];
+            let progress = app
+                .probe_progress
+                .map(|(done, total)| format!(" · {done}/{total}"))
+                .unwrap_or_default();
             let active = app.selected_profile().map(|p| p.dedup_key());
             let groups = app.profile_groups();
             let rows = App::rows_for_groups(&groups);
@@ -685,7 +736,7 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         let title = visible(&group.title);
                         if row == selected {
                             data.details = Some(format!(
-                                " {}  ·  {} {}",
+                                " {}  ·  {} {}{progress}",
                                 title,
                                 group.servers.len(),
                                 t(Text::Count)
@@ -703,6 +754,7 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                                 .style(Style::default().fg(c.accent)),
                                 Cell::from(""),
                                 Cell::from(""),
+                                Cell::from(""),
                             ])
                             .height(1)
                             .style(row_style),
@@ -716,13 +768,59 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         let p = &app.profiles[index];
                         let id = p.dedup_key();
                         let on = active.as_ref() == Some(&id);
-                        let latency = app
-                            .latencies
-                            .get(&id)
-                            .map_or_else(|| t(Text::Na).into(), |n| format!("{n} ms"));
+                        let measured = app.probes.get(&id);
+                        let ttl = Duration::from_secs(app.settings.probe_cache_ttl_secs);
+                        let cell = |value: Option<u64>, fresh: bool| -> (String, Style) {
+                            match (value, fresh) {
+                                (Some(ms), true) => {
+                                    (format!("{ms} ms"), Style::default().fg(c.text))
+                                }
+                                // A value outside its lifetime is marked, not hidden.
+                                (Some(ms), false) => {
+                                    (format!("{ms} ms"), Style::default().fg(c.muted))
+                                }
+                                (None, _) if measured.is_some_and(|r| r.is_timeout()) => (
+                                    t(Text::ProbeTimeout).to_owned(),
+                                    Style::default().fg(c.warn),
+                                ),
+                                (None, _) if measured.is_some_and(|r| r.error.is_some()) => (
+                                    t(Text::ProbeUnavailable).to_owned(),
+                                    Style::default().fg(c.muted),
+                                ),
+                                (None, _) => (t(Text::Na).to_owned(), Style::default().fg(c.muted)),
+                            }
+                        };
+                        let tcp = measured.filter(|result| result.tcp_fresh(ttl));
+                        let proxy = measured.filter(|result| result.proxy_fresh(ttl));
+                        let (tcp_text, tcp_style) = cell(tcp.and_then(|r| r.tcp_ms), tcp.is_some());
+                        let (proxy_text, proxy_style) =
+                            cell(proxy.and_then(|r| r.proxy_ms), proxy.is_some());
+                        let udp = proxy.and_then(|result| result.udp_ms);
                         if row == selected {
+                            let age = measured
+                                .and_then(|result| result.proxy_age())
+                                .filter(|age| *age >= Duration::from_secs(60))
+                                .map(|age| {
+                                    format!(
+                                        " · {} {} {}",
+                                        t(Text::ProbeCached),
+                                        age.as_secs() / 60,
+                                        t(Text::Minutes)
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let state = measured.map_or_else(
+                                || format!(" · {}", t(Text::Na)),
+                                |result| {
+                                    let label = probe_state_text(state_name(Some(result)));
+                                    format!(" · {}", t(label))
+                                },
+                            );
+                            let udp_text = udp
+                                .map(|ms| format!(" · {} {ms} ms", t(Text::UdpLatency)))
+                                .unwrap_or_default();
                             data.details = Some(format!(
-                                " {}{}:{}",
+                                " {}{}:{}{state}{age}{udp_text}{progress}",
                                 if on {
                                     format!("{}  ·  ", t(Text::Active))
                                 } else {
@@ -744,7 +842,8 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                                 Cell::from(flags::line(flag_style, country, c.muted)),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),
-                                Cell::from(latency),
+                                Cell::from(tcp_text).style(tcp_style),
+                                Cell::from(proxy_text).style(proxy_style),
                             ])
                             .height(1)
                             .style(row_style),
@@ -1039,6 +1138,18 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                 data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
             } else if matches!(Setting::ALL.get(selected), Some(Setting::AutoSelect)) {
                 data.details = Some(format!(" {}", t(Text::AutoSelectHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::TrayClose)) {
+                data.details = Some(format!(" {}", t(Text::CloseToTrayHint)));
+            } else if matches!(
+                Setting::ALL.get(selected),
+                Some(Setting::ProxyCheck | Setting::UdpCheck | Setting::CheckUrl)
+            ) {
+                data.details = Some(format!(" · {}", t(Text::ProbeProxyStarted)));
+            } else if matches!(
+                Setting::ALL.get(selected),
+                Some(Setting::CheckTimeout | Setting::CheckParallel)
+            ) {
+                data.details = Some(format!(" {}", t(Text::ProbeRunning)));
             } else if app.session.is_some() {
                 data.details = Some(format!(" {}", t(Text::Reconnect)));
             }

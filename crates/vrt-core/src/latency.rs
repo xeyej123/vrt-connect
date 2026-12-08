@@ -4,14 +4,42 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// Outcome of a TCP connect attempt, kept separate from a plain timeout so the
+/// UI can tell "server refused" apart from "server silent".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcpProbe {
+    Connected(Duration),
+    Refused,
+    TimedOut,
+}
+
 /// Elapsed time to establish a TCP socket to a configured server.
 pub async fn probe_tcp(host: &str, port: u16, timeout: Duration) -> Option<Duration> {
+    match probe_tcp_state(host, port, timeout).await {
+        TcpProbe::Connected(elapsed) => Some(elapsed),
+        _ => None,
+    }
+}
+
+pub async fn probe_tcp_state(host: &str, port: u16, timeout: Duration) -> TcpProbe {
     let start = Instant::now();
-    tokio::time::timeout(timeout, TcpStream::connect((host, port)))
-        .await
-        .ok()?
-        .ok()?;
-    Some(start.elapsed())
+    match tokio::time::timeout(timeout, TcpStream::connect((host, port))).await {
+        Ok(Ok(_)) => TcpProbe::Connected(start.elapsed()),
+        Ok(Err(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::HostUnreachable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            TcpProbe::Refused
+        }
+        Ok(Err(_)) => TcpProbe::TimedOut,
+        Err(_) => TcpProbe::TimedOut,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

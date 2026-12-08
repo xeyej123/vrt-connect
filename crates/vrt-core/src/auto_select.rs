@@ -143,6 +143,118 @@ pub async fn pick_fastest(
     best
 }
 
+/// How the winner of an auto selection was measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// HTTP/HTTPS latency through the isolated proxy, measured in this pass.
+    ProxyMeasured,
+    /// Proxy latency reused from a check that is still inside its lifetime.
+    ProxyCached,
+    /// No proxy latency was available at all: ranked by TCP connect time only.
+    TcpFallback,
+}
+
+/// Chosen node plus the measurement the choice is based on.
+pub struct Selection {
+    pub profile: ServerProfile,
+    pub latency: u64,
+    pub basis: Basis,
+}
+
+/// Pick the fastest reachable candidate by proxy latency.
+///
+/// Fresh cached proxy results are reused, missing ones are measured through the
+/// isolated probe core. TCP connect time is used only when no proxy latency
+/// exists for any candidate, and that case is reported as `Basis::TcpFallback`
+/// so the UI never presents a TCP ping as a proxy result.
+pub async fn select(
+    candidates: &[ServerProfile],
+    prober: &crate::probe::Prober,
+    cache: &mut crate::probe::ProbeCache,
+    timeout: Duration,
+) -> Option<Selection> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let ttl = prober.config.cache_ttl;
+    let missing: Vec<ServerProfile> = candidates
+        .iter()
+        .filter(|profile| {
+            !cache
+                .get(&profile.dedup_key())
+                .is_some_and(|result| result.proxy_fresh(ttl))
+        })
+        .cloned()
+        .collect();
+    let report = if missing.is_empty() {
+        crate::probe::Report::default()
+    } else {
+        prober.run(&missing).await
+    };
+    cache.merge_report(&report);
+
+    let mut best: Option<Selection> = None;
+    for profile in candidates {
+        let Some(result) = cache.get(&profile.dedup_key()) else {
+            continue;
+        };
+        let Some(latency) = result.proxy_ms.filter(|_| result.proxy_fresh(ttl)) else {
+            continue;
+        };
+        let just_measured = report
+            .results
+            .get(&profile.dedup_key())
+            .is_some_and(|entry| entry.proxy_ms.is_some());
+        let basis = if just_measured {
+            Basis::ProxyMeasured
+        } else {
+            Basis::ProxyCached
+        };
+        if best
+            .as_ref()
+            .is_none_or(|current| latency < current.latency)
+        {
+            best = Some(Selection {
+                profile: profile.clone(),
+                latency,
+                basis,
+            });
+        }
+    }
+    if best.is_some() {
+        return best;
+    }
+
+    // Nothing answered through a proxy. Rank by TCP only, clearly labelled.
+    let concurrency = prober.config.concurrency;
+    let mut tcp: Option<Selection> = None;
+    for chunk in candidates.chunks(concurrency.max(1)) {
+        let mut set = tokio::task::JoinSet::new();
+        for profile in chunk {
+            let profile = profile.clone();
+            set.spawn(async move {
+                let elapsed =
+                    crate::latency::probe_tcp(&profile.address, profile.port, timeout).await;
+                (profile, elapsed)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            if let Ok((profile, Some(elapsed))) = joined
+                && tcp
+                    .as_ref()
+                    .is_none_or(|current| (elapsed.as_millis() as u64) < current.latency)
+            {
+                tcp = Some(Selection {
+                    profile,
+                    latency: elapsed.as_millis() as u64,
+                    basis: Basis::TcpFallback,
+                });
+            }
+        }
+    }
+    tcp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +379,153 @@ mod tests {
         .await;
         assert!(none.is_none());
         let _ = live;
+    }
+
+    fn cache_storage(tag: &str) -> (vrt_config::Storage, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "vrt-autosel-{}-{}",
+            tag,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        (vrt_config::Storage::open_at(root.clone()).unwrap(), root)
+    }
+
+    fn prober(settings: &vrt_config::AppSettings) -> crate::probe::Prober {
+        // No core binaries: the proxy pass reports "no-core" instead of guessing.
+        crate::probe::Prober::new(
+            None,
+            None,
+            crate::probe::ProbeConfig::from_settings(settings),
+        )
+    }
+
+    #[tokio::test]
+    async fn auto_selection_uses_the_cached_proxy_latency_and_skips_reprobing() {
+        let (storage, root) = cache_storage("cache");
+        let settings = vrt_config::AppSettings::default();
+        let mut cache = crate::probe::ProbeCache::open(&storage);
+        let slow = profile("slow", "127.0.0.1", 9, Some("s1"));
+        let fast = profile("fast", "127.0.0.1", 11, Some("s1"));
+        cache.record(
+            &slow.dedup_key(),
+            &crate::probe::ProbeResult {
+                proxy_ms: Some(240),
+                ..Default::default()
+            }
+            .stamped(),
+        );
+        cache.record(
+            &fast.dedup_key(),
+            &crate::probe::ProbeResult {
+                proxy_ms: Some(35),
+                ..Default::default()
+            }
+            .stamped(),
+        );
+        let selection = select(
+            &[slow, fast.clone()],
+            &prober(&settings),
+            &mut cache,
+            Duration::from_millis(300),
+        )
+        .await
+        .expect("cached proxy latency is enough");
+        assert_eq!(selection.profile.name, "fast");
+        assert_eq!(selection.latency, 35);
+        assert_eq!(selection.basis, Basis::ProxyCached);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn without_any_proxy_data_the_choice_is_labelled_a_tcp_fallback() {
+        let (storage, root) = cache_storage("tcp");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_port = listener.local_addr().unwrap().port();
+        let dead_port = {
+            let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+            taken.local_addr().unwrap().port()
+        };
+        let settings = vrt_config::AppSettings::default();
+        let mut cache = crate::probe::ProbeCache::open(&storage);
+        let candidates = vec![
+            profile("dead", "127.0.0.1", dead_port, Some("s1")),
+            profile("live", "127.0.0.1", live_port, Some("s1")),
+        ];
+        let selection = select(
+            &candidates,
+            &prober(&settings),
+            &mut cache,
+            Duration::from_millis(600),
+        )
+        .await
+        .expect("the listening candidate answers over TCP");
+        // The label is the point: this is not a proxy measurement.
+        assert_eq!(selection.basis, Basis::TcpFallback);
+        assert_eq!(selection.profile.name, "live");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn nothing_answers_means_no_selection_not_a_guess() {
+        let (storage, root) = cache_storage("silent");
+        let dead_port = {
+            let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+            taken.local_addr().unwrap().port()
+        };
+        let settings = vrt_config::AppSettings::default();
+        let mut cache = crate::probe::ProbeCache::open(&storage);
+        let selection = select(
+            &[profile("dead", "127.0.0.1", dead_port, Some("s1"))],
+            &prober(&settings),
+            &mut cache,
+            Duration::from_millis(300),
+        )
+        .await;
+        assert!(selection.is_none());
+        assert!(
+            select(
+                &[],
+                &prober(&settings),
+                &mut cache,
+                Duration::from_millis(300)
+            )
+            .await
+            .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stale_proxy_result_is_rechecked_instead_of_reused() {
+        let (storage, root) = cache_storage("stale");
+        let settings = vrt_config::AppSettings {
+            probe_cache_ttl_secs: 30,
+            ..Default::default()
+        };
+        let mut cache = crate::probe::ProbeCache::open(&storage);
+        let node = profile("old", "127.0.0.1", 9, Some("s1"));
+        cache.record(
+            &node.dedup_key(),
+            &crate::probe::ProbeResult {
+                at: crate::probe::ProbeResult::now() - 120,
+                proxy_at: crate::probe::ProbeResult::now() - 120,
+                proxy_ms: Some(10),
+                ..Default::default()
+            },
+        );
+        // Expired: the node must not win on an old number, and with no core
+        // installed there is nothing newer, so TCP fallback decides.
+        let selection = select(
+            std::slice::from_ref(&node),
+            &prober(&settings),
+            &mut cache,
+            Duration::from_millis(300),
+        )
+        .await;
+        assert!(selection.is_none() || selection.unwrap().basis == Basis::TcpFallback);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

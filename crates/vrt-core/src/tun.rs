@@ -390,7 +390,7 @@ impl SplitProbe {
     }
 }
 
-fn uplink() -> io::Result<AdapterInfo> {
+pub(crate) fn uplink() -> io::Result<AdapterInfo> {
     let index = route_interface(UPLINK_PROBE).map_err(io::Error::other)?;
     list_adapters()
         .map_err(io::Error::other)?

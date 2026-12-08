@@ -259,7 +259,7 @@ pub fn singbox_outbound(p: &ServerProfile, tag: &str) -> Result<Value, GenError>
     Ok(ob)
 }
 
-fn wireguard_endpoint(w: &WireguardParams, tag: &str) -> Value {
+pub(crate) fn wireguard_endpoint(w: &WireguardParams, tag: &str) -> Value {
     let peers: Vec<Value> = w
         .peers
         .iter()
