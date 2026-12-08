@@ -2,8 +2,8 @@
 
 //! Launcher for the interactive TUI window.
 //!
-//! Preferred path: Windows Terminal opened as a separate window
-//! (`wt -w new -f --size <c,r> new-tab -p "VRT Connect"`) driven by a JSON
+//! Preferred path: Windows Terminal opened as a separate framed window
+//! (`wt -w new --size <c,r> new-tab -p "VRT Connect"`) driven by a JSON
 //! fragment profile that this launcher provisions under
 //! `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\VRT\vrt.json`.
 //! The fragment is only written when its content actually changes, so
@@ -75,7 +75,6 @@ mod terminal {
             .args([
                 "-w",
                 "new",
-                "-f",
                 "--size",
                 WINDOW_SIZE,
                 "new-tab",
