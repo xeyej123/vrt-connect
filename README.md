@@ -16,7 +16,7 @@
 **English** | [Русский](README.ru.md)
 
 [![Release](assets/badges/release.svg)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
-[![Windows](assets/badges/platform.svg)](#requirements)
+[![Windows](assets/badges/platform.svg?v=2)](#requirements)
 [![License](assets/badges/license.svg)](LICENSE)
 [![Donate · RUB](assets/badges/donate.svg)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
