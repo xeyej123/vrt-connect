@@ -18,6 +18,7 @@
 [![Релиз](https://img.shields.io/badge/release-0.1.0--alpha.8-52D8C5?style=flat-square&labelColor=070809)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
 [![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#требования)
 [![Лицензия](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
+[![Donate · RUB](https://img.shields.io/badge/donate-RUB-52D8C5?style=flat-square&labelColor=070809)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
 > Нативный VPN- и прокси-клиент для Windows с терминальным интерфейсом и CLI.
 
@@ -111,6 +112,14 @@ cargo build --release
 ```
 
 Подробности сборки и тестирования — в [AGENTS.md](AGENTS.md). Ядра следует брать из официальных проектов [sing-box](https://github.com/SagerNet/sing-box/releases) и [Xray-core](https://github.com/XTLS/Xray-core) и проверять по опубликованным хешам.
+
+## Поддержать разработку
+
+VRT Connect остаётся бесплатным приложением с открытым исходным кодом. Все текущие и будущие функции доступны каждому без оплаты.
+
+Добровольные пожертвования в рублях через [ЮMoney](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208) помогают оплачивать инструменты разработки, тестирование и дальнейшее развитие VRT Connect. Поддержка полностью добровольна и не открывает и не меняет ничего в приложении.
+
+[Пожертвовать · RUB](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
 ## Информация о проекте
 

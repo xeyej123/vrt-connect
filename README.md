@@ -18,6 +18,7 @@
 [![Release](https://img.shields.io/badge/release-0.1.0--alpha.8-52D8C5?style=flat-square&labelColor=070809)](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.8)
 [![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-52D8C5?style=flat-square&labelColor=070809)](#requirements)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-52D8C5?style=flat-square&labelColor=070809)](LICENSE)
+[![Donate · RUB](https://img.shields.io/badge/donate-RUB-52D8C5?style=flat-square&labelColor=070809)](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
 > Native Windows VPN and proxy client with a terminal UI and CLI.
 
@@ -111,6 +112,14 @@ cargo build --release
 ```
 
 See [AGENTS.md](AGENTS.md) for build and testing details. Core executables must come from the official [sing-box](https://github.com/SagerNet/sing-box/releases) and [Xray-core](https://github.com/XTLS/Xray-core/releases) projects and be verified against their published hashes.
+
+## Support Development
+
+VRT Connect is and stays free and open source. Every feature, current and future, remains available to everyone at no cost.
+
+Voluntary donations in Russian rubles via [YooMoney](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208) help pay for development tools, testing, and the continued development of VRT Connect. Support is entirely optional and does not unlock or change anything in the application.
+
+[Donate · RUB](https://yoomoney.ru/quickpay/fundraise/widget?billNumber=1M1G8OHT44A.261208)
 
 ## Project information
 
