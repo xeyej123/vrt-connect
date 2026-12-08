@@ -528,10 +528,13 @@ async fn singbox_resolves_a_domain_profile_before_measuring() {
     std::fs::create_dir_all(&state).unwrap();
     let prober = Prober::new(Some(exe), None, config);
     let mut target = profile(relay);
-    target.address = TEST_HOST.to_owned();
+    // `localhost` is the one hostname Windows resolves to loopback without any
+    // DNS dependency, so the TCP leg and the core's own lookup stay
+    // deterministic while an external VPN filter is active.
+    target.address = "localhost".to_owned();
     let report = prober.run(std::slice::from_ref(&target)).await;
     assert_measured(&report, "sing-box domain profile");
     // The number came from a hostname lookup, not from an IP literal.
-    assert_eq!(target.address, TEST_HOST);
+    assert_eq!(target.address, "localhost");
     let _ = std::fs::remove_dir_all(&state);
 }

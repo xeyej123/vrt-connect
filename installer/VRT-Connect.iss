@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.8"
+#define AppVersion "0.1.0-alpha.9"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
 #ifndef PayloadDir
@@ -22,8 +22,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.8
-VersionInfoProductVersion=0.1.0.8
+VersionInfoVersion=0.1.0.9
+VersionInfoProductVersion=0.1.0.9
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}

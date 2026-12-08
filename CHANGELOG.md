@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9] - 2026-12-08
+
 ### Added
 
 - Proxy latency check: a real HTTP/HTTPS request is measured through an isolated loopback proxy instead of a bare TCP connect. One short-lived core process carries up to 12 profiles, each behind its own `127.0.0.1` SOCKS inbound pinned to that profile's outbound, so nothing touches system routes, the system proxy or the active TUN and a check can run while a VPN session is connected. sing-box and Xray are both used, TCP-carried and UDP transports (including Hysteria2 and TUIC) are measured over the real tunnel, and a UDP round trip is relayed through the same proxy. Settings: check URL, timeout, parallelism, proxy and UDP toggles; `vrt check [numbers] [--url] [--timeout] [--parallel] [--fresh]`. Results are cached in `cache/latency.json` with a configurable lifetime.
@@ -17,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Auto Server Select: subscription nodes named "Авто/Auto/Самый быстрый" resolve at connect time to the fastest reachable server of their subscription (country-scoped when the node name says a country, the node itself kept as the fallback). The ranking now uses proxy latency through the isolated check proxy, with TCP only as a labelled fallback.
 
-## [0.1.0-alpha.8] - Unreleased
+## [0.1.0-alpha.8] - 2026-12-07
 
 ### Added
 
