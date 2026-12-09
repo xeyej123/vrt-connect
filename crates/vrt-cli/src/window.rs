@@ -8,6 +8,8 @@
 //! `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\VRT\vrt.json`.
 //! The fragment is only written when its content actually changes, so
 //! repeated launches do not force Windows Terminal to reload settings.
+//! `vrt-window.exe --write-fragment` only provisions the fragment and exits,
+//! which lets the installer prepare it without opening a window.
 //!
 //! Fallback path: when `wt.exe` is missing, the fragment cannot be written
 //! or Windows Terminal cannot be started, the launcher records the reason in
@@ -21,14 +23,29 @@ fn main() -> std::io::Result<()> {
     if !client.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "vrt.exe"));
     }
-    let classic = env::args_os().skip(1).any(|arg| arg == "--conhost");
-    if !classic && let Some(local) = env::var_os("LOCALAPPDATA") {
-        let local = std::path::PathBuf::from(local);
-        match launch_via_windows_terminal(&local, &client) {
-            Ok(()) => return Ok(()),
-            Err(reason) => {
-                append_log(&local, &reason);
-                append_log(&local, "falling back to a conhost window");
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let classic = args.iter().any(|arg| arg == "--conhost");
+    let write_fragment = args.iter().any(|arg| arg == "--write-fragment");
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        if write_fragment {
+            // Provisioning must never fail the caller: without Windows
+            // Terminal the launcher still falls back to conhost later.
+            if let Err(error) = upsert_fragment(&local, &client) {
+                append_log(
+                    &local,
+                    &format!("could not write the Windows Terminal fragment: {error}"),
+                );
+            }
+            return Ok(());
+        }
+        if !classic {
+            match launch_via_windows_terminal(&local, &client) {
+                Ok(()) => return Ok(()),
+                Err(reason) => {
+                    terminal::append_log(&local, &reason);
+                    terminal::append_log(&local, "falling back to a conhost window");
+                }
             }
         }
     }
@@ -312,7 +329,7 @@ mod terminal {
 }
 
 #[cfg(windows)]
-use terminal::{append_log, launch_via_windows_terminal};
+use terminal::{append_log, launch_via_windows_terminal, upsert_fragment};
 
 #[cfg(not(windows))]
 fn main() {
