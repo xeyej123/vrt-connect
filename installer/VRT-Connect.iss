@@ -2,7 +2,7 @@
 ; Built with Inno Setup 6.7+ (modern dark wizard). No external GUI framework.
 
 #define AppName "VRT Connect"
-#define AppVersion "0.1.0-alpha.8"
+#define AppVersion "0.1.0-alpha.9"
 #define AppPublisher "Vector Runtime Technologies"
 #define AppURL "https://github.com/xeyej123/vrt-connect"
 #ifndef PayloadDir
@@ -22,8 +22,8 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 AppCopyright=Copyright (C) 2026 Vector Runtime Technologies
-VersionInfoVersion=0.1.0.8
-VersionInfoProductVersion=0.1.0.8
+VersionInfoVersion=0.1.0.9
+VersionInfoProductVersion=0.1.0.9
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
@@ -101,12 +101,13 @@ Source: "{#PayloadDir}\SHA256SUMS.txt"; DestName: "vrt-setup-hashes.txt"; Flags:
 Source: "{#PayloadDir}\scripts\*.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
-Name: "{commondesktop}\{#AppName}"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{commonprograms}\{#AppName}\{#AppName}"; Filename: "{app}\vrt-window.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"
+Name: "{commondesktop}\{#AppName}"; Filename: "{app}\vrt-window.exe"; WorkingDir: "{app}"; IconFilename: "{app}\vrt.exe"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\vrt-window.exe"; Parameters: "--write-fragment"; WorkingDir: "{app}"; Flags: runhidden runasoriginaluser
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\scripts\Archive-VrtShortcuts.ps1"""; WorkingDir: "{app}"; Flags: runhidden nowait runasoriginaluser; Check: CanLaunchClient
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\vrt.exe"""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
+Filename: "{app}\vrt-window.exe"; Parameters: ""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked; Check: CanLaunchClient
 
 [Code]
 
@@ -404,6 +405,20 @@ begin
   end;
 end;
 
+procedure RemoveVrtFragment();
+var
+  Params: String;
+  ExitCode: Integer;
+begin
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\scripts\Remove-VrtFragment.ps1') + '"';
+  if not ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       Params, ExpandConstant('{app}\scripts'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Log('Could not start Remove-VrtFragment.ps1')
+  else if ExitCode <> 0 then
+    Log('Remove-VrtFragment.ps1 exit code: ' + IntToStr(ExitCode));
+end;
+
 function InitializeUninstall(): Boolean;
 var
   Detail, LogPath, Error: String;
@@ -415,6 +430,10 @@ begin
     Error := CustomMessage('BadAppDir');
   Result := Error = '';
   if (not Result) and (not UninstallSilent) then MsgBox(Error, mbError, MB_OK);
+  // Remove the Windows Terminal fragment before the script itself is deleted
+  // with the application files. The script runs with the original user's
+  // rights and touches only Fragments\VRT\vrt.json plus the empty VRT folder.
+  if Result then RemoveVrtFragment();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

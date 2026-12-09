@@ -8,14 +8,14 @@ use vrt_protocols::ServerProfile;
 use crate::config_gen::{self, GenError, GenOptions};
 use crate::process::{CoreProcess, ProcessError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CoreKind {
     SingBox,
     Xray,
 }
 
 impl CoreKind {
-    fn config_stdin(self) -> &'static str {
+    pub(crate) fn config_stdin(self) -> &'static str {
         match self {
             Self::SingBox => "stdin",
             Self::Xray => "stdin:",

@@ -1976,7 +1976,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vrt-cli"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "anyhow",
  "clap",
@@ -1991,14 +1991,16 @@ dependencies = [
  "vrt-core",
  "vrt-network-windows",
  "vrt-protocols",
+ "vrt-shell-windows",
  "vrt-subscriptions",
+ "vrt-themes",
  "vrt-tui",
  "windows",
 ]
 
 [[package]]
 name = "vrt-config"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "directories",
  "idna",
@@ -2010,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-core"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "reqwest",
  "serde",
@@ -2018,6 +2020,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
  "vrt-config",
  "vrt-network-windows",
  "vrt-protocols",
@@ -2025,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-network-windows"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -2039,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-protocols"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -2051,8 +2054,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vrt-shell-windows"
+version = "0.1.0-alpha.9"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "vrt-subscriptions"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2072,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-themes"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -2081,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-tui"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "chrono",
  "crossterm",
@@ -2090,12 +2103,14 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tokio",
+ "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.0",
  "vrt-config",
  "vrt-core",
  "vrt-network-windows",
  "vrt-protocols",
+ "vrt-shell-windows",
  "vrt-subscriptions",
  "vrt-themes",
 ]

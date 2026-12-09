@@ -7,12 +7,13 @@ members = [
     "crates/vrt-subscriptions",
     "crates/vrt-core",
     "crates/vrt-network-windows",
+    "crates/vrt-shell-windows",
     "crates/vrt-tui",
     "crates/vrt-cli",
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/xeyej123/vrt-connect"
@@ -25,6 +26,7 @@ vrt-protocols = { path = "crates/vrt-protocols" }
 vrt-subscriptions = { path = "crates/vrt-subscriptions" }
 vrt-core = { path = "crates/vrt-core" }
 vrt-network-windows = { path = "crates/vrt-network-windows" }
+vrt-shell-windows = { path = "crates/vrt-shell-windows" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -48,6 +50,7 @@ rand = "0.9"
 unicode-width = "0.2"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
@@ -55,6 +58,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_Security",
     "Win32_System_JobObjects",
     "Win32_Storage_FileSystem",
@@ -62,9 +66,11 @@ windows = { version = "0.62", features = [
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_SystemInformation",
+    "Win32_System_ProcessStatus",
     "Win32_System_Rpc",
     "Win32_System_Registry",
     "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

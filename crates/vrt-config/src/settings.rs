@@ -153,6 +153,9 @@ pub struct AppSettings {
     /// Optional destination IPs for scoped Wintun routing.
     pub tun_route_targets: Vec<std::net::IpAddr>,
     pub ipv6: bool,
+    /// Subscription "Авто" selector nodes pick the fastest reachable server.
+    #[serde(default = "default_true")]
+    pub auto_server_select: bool,
     /// Send connected local subnets directly instead of through the VPN.
     #[serde(default)]
     pub bypass_local_network: bool,
@@ -160,6 +163,28 @@ pub struct AppSettings {
     pub subscription_update_interval_min: u32,
     pub latency_test_concurrency: usize,
     pub latency_test_url: String,
+    /// Per-request limit for the through-proxy HTTP/HTTPS check.
+    #[serde(default = "default_probe_timeout_ms")]
+    pub proxy_probe_timeout_ms: u64,
+    /// Cached latency results older than this are not trusted for display.
+    #[serde(default = "default_probe_cache_ttl")]
+    pub probe_cache_ttl_secs: u64,
+    /// Measure real HTTP/HTTPS latency through an isolated local core proxy
+    /// instead of reporting only the TCP connect time.
+    #[serde(default = "default_true")]
+    pub proxy_latency_check: bool,
+    /// Include a UDP round trip relayed by the same isolated proxy.
+    #[serde(default = "default_true")]
+    pub udp_latency_check: bool,
+    /// Keep the VRT icon in the Windows notification area.
+    #[serde(default = "default_true")]
+    pub tray_enabled: bool,
+    /// Minimize hides the terminal window into the tray instead of the taskbar.
+    #[serde(default = "default_true")]
+    pub tray_minimize_to_tray: bool,
+    /// The client's own quit action hides into the tray instead of exiting.
+    #[serde(default)]
+    pub tray_close_to_tray: bool,
     pub preferred_core: Option<String>,
     pub core_paths: CorePaths,
 }
@@ -173,6 +198,36 @@ pub struct CorePaths {
 
 fn default_flag_style() -> String {
     "image".into()
+}
+
+/// Per-request ceiling for the through-proxy latency check, ms.
+pub const PROBE_TIMEOUT_MIN_MS: u64 = 1_000;
+pub const PROBE_TIMEOUT_MAX_MS: u64 = 30_000;
+pub fn default_probe_timeout_ms() -> u64 {
+    5_000
+}
+
+/// How long a cached latency result stays trustworthy for display and ranking.
+pub const PROBE_CACHE_MIN_TTL_SECS: u64 = 30;
+pub const PROBE_CACHE_MAX_TTL_SECS: u64 = 86_400;
+pub fn default_probe_cache_ttl() -> u64 {
+    900
+}
+
+pub const PROBE_CONCURRENCY_MIN: usize = 1;
+pub const PROBE_CONCURRENCY_MAX: usize = 16;
+
+/// Shared by every editor surface so an out-of-range value never reaches storage.
+pub fn probe_timeout_valid(value: u64) -> bool {
+    (PROBE_TIMEOUT_MIN_MS..=PROBE_TIMEOUT_MAX_MS).contains(&value)
+}
+
+pub fn probe_cache_ttl_valid(value: u64) -> bool {
+    (PROBE_CACHE_MIN_TTL_SECS..=PROBE_CACHE_MAX_TTL_SECS).contains(&value)
+}
+
+pub fn probe_concurrency_valid(value: usize) -> bool {
+    (PROBE_CONCURRENCY_MIN..=PROBE_CONCURRENCY_MAX).contains(&value)
 }
 
 impl Default for AppSettings {
@@ -198,11 +253,19 @@ impl Default for AppSettings {
             tun_mtu: 9000,
             tun_route_targets: Vec::new(),
             ipv6: true,
+            auto_server_select: true,
             bypass_local_network: false,
             auto_reconnect: true,
             subscription_update_interval_min: 60,
             latency_test_concurrency: 8,
             latency_test_url: "https://www.gstatic.com/generate_204".into(),
+            proxy_probe_timeout_ms: default_probe_timeout_ms(),
+            probe_cache_ttl_secs: default_probe_cache_ttl(),
+            proxy_latency_check: true,
+            udp_latency_check: true,
+            tray_enabled: true,
+            tray_minimize_to_tray: true,
+            tray_close_to_tray: false,
             preferred_core: None,
             core_paths: CorePaths::default(),
         }
@@ -247,6 +310,37 @@ mod tests {
         assert_eq!(s.local_socks_port, 2080);
         assert_eq!(s.domain_routing, DomainRouting::default());
         assert!(!s.bypass_local_network);
+        // Selectors are explicit panel names; the feature ships enabled.
+        assert!(s.auto_server_select);
+    }
+
+    #[test]
+    fn probe_and_tray_defaults_are_conservative() {
+        let s = AppSettings::default();
+        assert_eq!(s.proxy_probe_timeout_ms, 5_000);
+        assert!(probe_timeout_valid(s.proxy_probe_timeout_ms));
+        assert_eq!(s.probe_cache_ttl_secs, 900);
+        assert!(probe_cache_ttl_valid(s.probe_cache_ttl_secs));
+        assert!(probe_concurrency_valid(s.latency_test_concurrency));
+        assert_eq!(s.latency_test_url, "https://www.gstatic.com/generate_204");
+        assert!(s.proxy_latency_check && s.udp_latency_check);
+        assert!(s.tray_enabled && s.tray_minimize_to_tray);
+        // Closing the window must not hide a session the user did not opt into.
+        assert!(!s.tray_close_to_tray);
+        let json = serde_json::to_string(&s).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.latency_test_url, s.latency_test_url);
+        assert_eq!(back.probe_cache_ttl_secs, s.probe_cache_ttl_secs);
+    }
+
+    #[test]
+    fn probe_bounds_reject_out_of_range_values() {
+        assert!(!probe_timeout_valid(999));
+        assert!(!probe_timeout_valid(PROBE_TIMEOUT_MAX_MS + 1));
+        assert!(!probe_cache_ttl_valid(29));
+        assert!(!probe_cache_ttl_valid(PROBE_CACHE_MAX_TTL_SECS + 1));
+        assert!(!probe_concurrency_valid(0));
+        assert!(!probe_concurrency_valid(PROBE_CONCURRENCY_MAX + 1));
     }
 
     #[test]

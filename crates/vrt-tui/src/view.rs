@@ -10,9 +10,11 @@ use ratatui::{
         Table, TableState, Wrap,
     },
 };
+use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use vrt_config::{RouteAction, SplitMode};
+use vrt_core::probe::state_name;
 use vrt_themes::Rgb;
 
 use crate::{
@@ -62,6 +64,18 @@ impl Hits {
     }
 }
 
+/// Localized label for a probe state tag produced by vrt-core. The tags stay in
+/// the core, the wording stays in the i18n table.
+fn probe_state_text(tag: &str) -> Text {
+    match tag {
+        "ok" => Text::ProbeProxyDone,
+        "timeout" => Text::ProbeTimeout,
+        "tcp-only" => Text::ProbeTcpOnly,
+        "no-core" | "insecure" | "invalid-url" | "unavailable" => Text::ProbeUnavailable,
+        _ => Text::Na,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Colors {
     base: Style,
@@ -72,12 +86,22 @@ struct Colors {
     ok: Color,
     warn: Color,
     error: Color,
+    reduced: bool,
 }
 impl Colors {
+    /// Theme color honoring the reduced-colors (256-color) setting.
+    fn color(&self, rgb: Rgb) -> Color {
+        if self.reduced {
+            Color::Indexed(vrt_themes::rgb_to_ansi256(rgb))
+        } else {
+            Color::Rgb(rgb.0, rgb.1, rgb.2)
+        }
+    }
     fn new(app: &App) -> Self {
         let p = app.palette();
+        let reduced = app.settings.reduced_colors;
         let color = |Rgb(r, g, b)| {
-            if app.settings.reduced_colors {
+            if reduced {
                 Color::Indexed(vrt_themes::rgb_to_ansi256(Rgb(r, g, b)))
             } else {
                 Color::Rgb(r, g, b)
@@ -92,6 +116,7 @@ impl Colors {
             ok: color(p.success),
             warn: color(p.warning),
             error: color(p.error),
+            reduced,
         }
     }
     fn level(self, level: Level) -> Color {
@@ -389,15 +414,39 @@ fn dashboard(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, hits: &mut
             .map(|n| format!("{}/s", bytes(n as u64)))
             .unwrap_or_else(|| app.t(Text::Na).into())
     };
-    let latency = profile.and_then(|p| app.latencies.get(&p.dedup_key()));
+    let measured = profile.and_then(|p| app.probes.get(&p.dedup_key()));
+    let ttl = Duration::from_secs(app.settings.probe_cache_ttl_secs);
+    let value = |column: Option<u64>, fresh: bool| match (column, fresh) {
+        (Some(ms), true) => format!("{ms} ms"),
+        // Out of date numbers are shown muted elsewhere; here they read as N/A.
+        _ if measured.is_some_and(|result| result.is_timeout()) => {
+            app.t(Text::ProbeTimeout).to_owned()
+        }
+        _ if measured.is_some_and(|result| result.error.is_some()) => {
+            app.t(Text::ProbeUnavailable).to_owned()
+        }
+        _ => app.t(Text::Na).into(),
+    };
     let values = [
         (Text::Download, speed(app.speeds.1)),
         (Text::Upload, speed(app.speeds.0)),
         (
             Text::Latency,
-            latency
-                .map(|n| format!("{n} ms"))
-                .unwrap_or_else(|| app.t(Text::Na).into()),
+            value(
+                measured
+                    .filter(|result| result.tcp_fresh(ttl))
+                    .and_then(|result| result.tcp_ms),
+                true,
+            ),
+        ),
+        (
+            Text::ProxyLatency,
+            value(
+                measured
+                    .filter(|result| result.proxy_fresh(ttl))
+                    .and_then(|result| result.proxy_ms),
+                true,
+            ),
         ),
         (
             Text::Memory,
@@ -650,13 +699,26 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                     String::new()
                 }
             ))];
-            data.header = vec!["", t(Text::Server), t(Text::Protocol), t(Text::Latency)];
+            let latency_width = if compact { 7 } else { 11 };
+            let proxy_width = if compact { 8 } else { 15 };
+            data.header = vec![
+                "",
+                t(Text::Server),
+                t(Text::Protocol),
+                t(Text::Latency),
+                t(Text::ProxyLatency),
+            ];
             data.widths = vec![
                 C::Length(flags::COLUMN),
                 C::Min(8),
                 C::Length(if compact { 10 } else { 14 }),
-                C::Length(if compact { 8 } else { 16 }),
+                C::Length(latency_width),
+                C::Length(proxy_width),
             ];
+            let progress = app
+                .probe_progress
+                .map(|(done, total)| format!(" · {done}/{total}"))
+                .unwrap_or_default();
             let active = app.selected_profile().map(|p| p.dedup_key());
             let groups = app.profile_groups();
             let rows = App::rows_for_groups(&groups);
@@ -685,7 +747,7 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         let title = visible(&group.title);
                         if row == selected {
                             data.details = Some(format!(
-                                " {}  ·  {} {}",
+                                " {}  ·  {} {}{progress}",
                                 title,
                                 group.servers.len(),
                                 t(Text::Count)
@@ -703,6 +765,7 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                                 .style(Style::default().fg(c.accent)),
                                 Cell::from(""),
                                 Cell::from(""),
+                                Cell::from(""),
                             ])
                             .height(1)
                             .style(row_style),
@@ -716,13 +779,59 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                         let p = &app.profiles[index];
                         let id = p.dedup_key();
                         let on = active.as_ref() == Some(&id);
-                        let latency = app
-                            .latencies
-                            .get(&id)
-                            .map_or_else(|| t(Text::Na).into(), |n| format!("{n} ms"));
+                        let measured = app.probes.get(&id);
+                        let ttl = Duration::from_secs(app.settings.probe_cache_ttl_secs);
+                        let cell = |value: Option<u64>, fresh: bool| -> (String, Style) {
+                            match (value, fresh) {
+                                (Some(ms), true) => {
+                                    (format!("{ms} ms"), Style::default().fg(c.text))
+                                }
+                                // A value outside its lifetime is marked, not hidden.
+                                (Some(ms), false) => {
+                                    (format!("{ms} ms"), Style::default().fg(c.muted))
+                                }
+                                (None, _) if measured.is_some_and(|r| r.is_timeout()) => (
+                                    t(Text::ProbeTimeout).to_owned(),
+                                    Style::default().fg(c.warn),
+                                ),
+                                (None, _) if measured.is_some_and(|r| r.error.is_some()) => (
+                                    t(Text::ProbeUnavailable).to_owned(),
+                                    Style::default().fg(c.muted),
+                                ),
+                                (None, _) => (t(Text::Na).to_owned(), Style::default().fg(c.muted)),
+                            }
+                        };
+                        let tcp = measured.filter(|result| result.tcp_fresh(ttl));
+                        let proxy = measured.filter(|result| result.proxy_fresh(ttl));
+                        let (tcp_text, tcp_style) = cell(tcp.and_then(|r| r.tcp_ms), tcp.is_some());
+                        let (proxy_text, proxy_style) =
+                            cell(proxy.and_then(|r| r.proxy_ms), proxy.is_some());
+                        let udp = proxy.and_then(|result| result.udp_ms);
                         if row == selected {
+                            let age = measured
+                                .and_then(|result| result.proxy_age())
+                                .filter(|age| *age >= Duration::from_secs(60))
+                                .map(|age| {
+                                    format!(
+                                        " · {} {} {}",
+                                        t(Text::ProbeCached),
+                                        age.as_secs() / 60,
+                                        t(Text::Minutes)
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let state = measured.map_or_else(
+                                || format!(" · {}", t(Text::Na)),
+                                |result| {
+                                    let label = probe_state_text(state_name(Some(result)));
+                                    format!(" · {}", t(label))
+                                },
+                            );
+                            let udp_text = udp
+                                .map(|ms| format!(" · {} {ms} ms", t(Text::UdpLatency)))
+                                .unwrap_or_default();
                             data.details = Some(format!(
-                                " {}{}:{}",
+                                " {}{}:{}{state}{age}{udp_text}{progress}",
                                 if on {
                                     format!("{}  ·  ", t(Text::Active))
                                 } else {
@@ -744,7 +853,8 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                                 Cell::from(flags::line(flag_style, country, c.muted)),
                                 Cell::from(format!("{} {}", if on { "●" } else { " " }, name)),
                                 Cell::from(p.protocol.as_str()),
-                                Cell::from(latency),
+                                Cell::from(tcp_text).style(tcp_style),
+                                Cell::from(proxy_text).style(proxy_style),
                             ])
                             .height(1)
                             .style(row_style),
@@ -1037,6 +1147,22 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
             }
             if matches!(Setting::ALL.get(selected), Some(Setting::LocalBypass)) {
                 data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::Theme)) {
+                data.details = Some(format!(" {}", t(Text::ThemeHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::AutoSelect)) {
+                data.details = Some(format!(" {}", t(Text::AutoSelectHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::TrayClose)) {
+                data.details = Some(format!(" {}", t(Text::CloseToTrayHint)));
+            } else if matches!(
+                Setting::ALL.get(selected),
+                Some(Setting::ProxyCheck | Setting::UdpCheck | Setting::CheckUrl)
+            ) {
+                data.details = Some(format!(" · {}", t(Text::ProbeProxyStarted)));
+            } else if matches!(
+                Setting::ALL.get(selected),
+                Some(Setting::CheckTimeout | Setting::CheckParallel)
+            ) {
+                data.details = Some(format!(" {}", t(Text::ProbeRunning)));
             } else if app.session.is_some() {
                 data.details = Some(format!(" {}", t(Text::Reconnect)));
             }
@@ -1108,6 +1234,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             74,
         ),
         Dialog::Rule { .. } => (Text::Rule, 12, 81),
+        Dialog::ThemePicker(_) => (Text::Theme, 21, 64),
         Dialog::Picker(Picker::Processes { .. } | Picker::Loading { path: None }) => {
             (Text::ProcessList, area.height.saturating_sub(5), 95)
         }
@@ -1244,6 +1371,83 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             );
             hint = t(Text::RuleKeys);
         }
+        Dialog::ThemePicker(picker) => {
+            let [search, hint, list] =
+                Layout::vertical([C::Length(1), C::Length(1), C::Min(1)]).areas(body);
+            let cursor = if picker.query.is_empty() { "▏" } else { "" };
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(format!(" {} ", t(Text::Search)), c.label()),
+                    Span::styled(
+                        format!("{}{cursor}", visible(&picker.query)),
+                        c.value().add_modifier(Modifier::BOLD),
+                    ),
+                ])),
+                search,
+            );
+            frame.render_widget(
+                Paragraph::new(t(Text::ThemePickerKeys)).style(Style::default().fg(c.muted)),
+                hint,
+            );
+            let rows: Vec<_> = app::filtered_theme_rows(&app.themes, &picker.query)
+                .into_iter()
+                .map(|index| {
+                    let theme = &app.themes[index];
+                    // One cell per role so the selector doubles as a palette
+                    // legend: background+text, accent, success, warn, error.
+                    let swatch = |rgb: Rgb, backdrop: Option<Rgb>| {
+                        let style = match backdrop {
+                            Some(bg) => Style::default().fg(c.color(rgb)).bg(c.color(bg)),
+                            None => Style::default().fg(c.color(rgb)),
+                        };
+                        Cell::from("██").style(style)
+                    };
+                    let current = app.settings.theme == theme.name;
+                    Row::new(vec![
+                        swatch(theme.palette.text, Some(theme.palette.background)),
+                        swatch(theme.palette.accent, None),
+                        swatch(theme.palette.success, None),
+                        swatch(theme.palette.warning, None),
+                        swatch(theme.palette.error, None),
+                        Cell::from(format!(
+                            " {}{}",
+                            theme.display_name,
+                            if current { " ●" } else { "" }
+                        ))
+                        .style(if current {
+                            Style::default().fg(c.accent).add_modifier(Modifier::BOLD)
+                        } else {
+                            c.value()
+                        }),
+                    ])
+                })
+                .collect();
+            let count = rows.len();
+            if count == 0 {
+                frame.render_widget(Paragraph::new(t(Text::NoMatches)).style(c.label()), list);
+            } else {
+                render_table(
+                    frame,
+                    list,
+                    TableSpec {
+                        header: vec!["", "", "", "", "", t(Text::Theme)],
+                        widths: vec![
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Min(16),
+                        ],
+                        rows,
+                        highlight: c.select(),
+                    },
+                    c,
+                    &mut picker.table,
+                );
+                table_hits(hits, list, picker.table.offset(), count, true);
+            }
+        }
         Dialog::Picker(picker) => match picker {
             Picker::Loading { .. } => {
                 frame.render_widget(Paragraph::new(t(Text::Loading)).style(c.label()), body)
@@ -1338,7 +1542,10 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         Paragraph::new(hint).style(Style::default().fg(c.accent)),
         footer,
     );
-    if matches!(dialog, Dialog::Confirm(_) | Dialog::Input { .. }) {
+    if matches!(
+        dialog,
+        Dialog::Confirm(_) | Dialog::Input { .. } | Dialog::ThemePicker(_)
+    ) {
         let (width, _) = hint
             .split_once("   ")
             .map_or((hint.width(), ""), |(first, second)| {
