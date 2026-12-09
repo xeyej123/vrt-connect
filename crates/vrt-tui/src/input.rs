@@ -295,17 +295,31 @@ impl App {
             append(path, text);
             *error = None;
         }
+        // Pasting into the theme search filters and previews in one step.
+        if matches!(self.dialog, Some(Dialog::ThemePicker(_)))
+            && let Some(Dialog::ThemePicker(mut picker)) = self.dialog.take()
+        {
+            append(&mut picker.query, text);
+            self.theme_picker_filter(&mut picker);
+            self.dialog = Some(Dialog::ThemePicker(picker));
+        }
     }
     fn dialog_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Esc {
+            // The theme selector restores the theme it was opened with.
+            if let Some(Dialog::ThemePicker(picker)) = self.dialog.take() {
+                self.restore_theme(&picker.original);
+            }
             self.dialog = None;
             return;
         }
         if matches!(
             key.code,
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
-        ) && matches!(self.dialog, Some(Dialog::Picker(_)))
-        {
+        ) && matches!(
+            self.dialog,
+            Some(Dialog::Picker(_)) | Some(Dialog::ThemePicker(_))
+        ) {
             self.move_row(match key.code {
                 KeyCode::Up => -1,
                 KeyCode::Down => 1,
@@ -430,6 +444,35 @@ impl App {
                 }
                 loading => self.dialog = Some(Dialog::Picker(loading)),
             },
+            Dialog::ThemePicker(mut picker) => {
+                match key.code {
+                    KeyCode::Enter => {
+                        let rows = filtered_theme_rows(&self.themes, &picker.query);
+                        if let Some(&index) = picker
+                            .table
+                            .selected()
+                            .and_then(|selected| rows.get(selected))
+                        {
+                            let theme = self.themes[index].clone();
+                            let mut settings = self.settings.clone();
+                            settings.theme = theme.name.clone();
+                            self.theme = theme;
+                            self.save(settings, Text::ThemeApplied);
+                            return;
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        picker.query.pop();
+                        self.theme_picker_filter(&mut picker);
+                    }
+                    KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        picker.query.push(ch);
+                        self.theme_picker_filter(&mut picker);
+                    }
+                    _ => {}
+                }
+                self.dialog = Some(Dialog::ThemePicker(picker));
+            }
         }
     }
     fn submit(&mut self, kind: &InputKind, value: &str) -> Result<(), Text> {
@@ -624,6 +667,10 @@ impl App {
                 }
             }
             Setting::Theme => {
+                if edit {
+                    self.open_theme_picker();
+                    return;
+                }
                 let index = self
                     .themes
                     .iter()
@@ -632,7 +679,7 @@ impl App {
                 let index = index.map_or(0, |i| (i + if forward { 1 } else { count - 1 }) % count);
                 let theme = self.themes[index].clone();
                 settings.theme = theme.name.clone();
-                if self.save(settings, Text::SettingsSaved) {
+                if self.save(settings, Text::ThemeApplied) {
                     self.theme = theme;
                 }
                 return;

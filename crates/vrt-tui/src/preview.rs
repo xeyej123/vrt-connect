@@ -251,6 +251,26 @@ fn preview_dialog(ch: char) -> Option<Dialog> {
 }
 
 fn handle_preview(app: &mut App, hits: &Hits, event: Event, full: bool) -> bool {
+    if matches!(app.dialog, Some(Dialog::ThemePicker(_))) {
+        // The theme selector routes through the shared dialog handler so the
+        // gallery behaves exactly like the Settings selector.
+        return match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                app.key(key);
+                true
+            }
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(Target::DialogRow(row)) = hits.at(mouse.column, mouse.row)
+                    && let Some(Dialog::ThemePicker(picker)) = &mut app.dialog
+                {
+                    picker.table.select(Some(row));
+                    app.move_row(0);
+                }
+                false
+            }
+            _ => false,
+        };
+    }
     if full
         && matches!(
             app.dialog,
@@ -318,6 +338,7 @@ fn handle_preview(app: &mut App, hits: &Hits, event: Event, full: bool) -> bool 
                     .unwrap_or(0);
                 app.theme = themes[(current + 1) % themes.len()].clone();
             }
+            KeyCode::Char('w') => app.open_theme_picker(),
             KeyCode::Up => app.move_row(-1),
             KeyCode::Down => app.move_row(1),
             KeyCode::PageUp => app.move_row(-12),
@@ -685,6 +706,44 @@ mod tests {
             frame_times.len(),
             frame_times[frame_times.len() / 2],
             frame_times[frame_times.len() * 95 / 100]
+        );
+    }
+
+    #[test]
+    fn gallery_theme_selector_previews_and_applies_offline() {
+        let scratch = Scratch::create().unwrap();
+        let mut app = build_fixture(&scratch.0, true).unwrap();
+        let hits = Hits::default();
+        let key = |app: &mut App, code| {
+            handle_preview(
+                app,
+                &hits,
+                Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+                true,
+            )
+        };
+        // W opens the same selector the Settings page uses.
+        assert!(key(&mut app, KeyCode::Char('w')));
+        assert!(matches!(app.dialog, Some(Dialog::ThemePicker(_))));
+        for ch in "matrix".chars() {
+            assert!(key(&mut app, KeyCode::Char(ch)));
+        }
+        assert_eq!(app.theme.name, "matrix");
+        // Enter applies; every page then renders in the applied theme.
+        assert!(key(&mut app, KeyCode::Enter));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.theme.name, "matrix");
+        assert!(key(&mut app, KeyCode::Char('1')));
+        assert!(matches!(app.page, Page::Dashboard));
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &mut app);
+            })
+            .unwrap();
+        assert_eq!(
+            terminal.backend().buffer().content[0].bg,
+            ratatui::style::Color::Rgb(0x03, 0x09, 0x05)
         );
     }
 

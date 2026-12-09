@@ -86,12 +86,22 @@ struct Colors {
     ok: Color,
     warn: Color,
     error: Color,
+    reduced: bool,
 }
 impl Colors {
+    /// Theme color honoring the reduced-colors (256-color) setting.
+    fn color(&self, rgb: Rgb) -> Color {
+        if self.reduced {
+            Color::Indexed(vrt_themes::rgb_to_ansi256(rgb))
+        } else {
+            Color::Rgb(rgb.0, rgb.1, rgb.2)
+        }
+    }
     fn new(app: &App) -> Self {
         let p = app.palette();
+        let reduced = app.settings.reduced_colors;
         let color = |Rgb(r, g, b)| {
-            if app.settings.reduced_colors {
+            if reduced {
                 Color::Indexed(vrt_themes::rgb_to_ansi256(Rgb(r, g, b)))
             } else {
                 Color::Rgb(r, g, b)
@@ -106,6 +116,7 @@ impl Colors {
             ok: color(p.success),
             warn: color(p.warning),
             error: color(p.error),
+            reduced,
         }
     }
     fn level(self, level: Level) -> Color {
@@ -1136,6 +1147,8 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
             }
             if matches!(Setting::ALL.get(selected), Some(Setting::LocalBypass)) {
                 data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
+            } else if matches!(Setting::ALL.get(selected), Some(Setting::Theme)) {
+                data.details = Some(format!(" {}", t(Text::ThemeHint)));
             } else if matches!(Setting::ALL.get(selected), Some(Setting::AutoSelect)) {
                 data.details = Some(format!(" {}", t(Text::AutoSelectHint)));
             } else if matches!(Setting::ALL.get(selected), Some(Setting::TrayClose)) {
@@ -1221,6 +1234,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             74,
         ),
         Dialog::Rule { .. } => (Text::Rule, 12, 81),
+        Dialog::ThemePicker(_) => (Text::Theme, 21, 64),
         Dialog::Picker(Picker::Processes { .. } | Picker::Loading { path: None }) => {
             (Text::ProcessList, area.height.saturating_sub(5), 95)
         }
@@ -1357,6 +1371,83 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             );
             hint = t(Text::RuleKeys);
         }
+        Dialog::ThemePicker(picker) => {
+            let [search, hint, list] =
+                Layout::vertical([C::Length(1), C::Length(1), C::Min(1)]).areas(body);
+            let cursor = if picker.query.is_empty() { "▏" } else { "" };
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(format!(" {} ", t(Text::Search)), c.label()),
+                    Span::styled(
+                        format!("{}{cursor}", visible(&picker.query)),
+                        c.value().add_modifier(Modifier::BOLD),
+                    ),
+                ])),
+                search,
+            );
+            frame.render_widget(
+                Paragraph::new(t(Text::ThemePickerKeys)).style(Style::default().fg(c.muted)),
+                hint,
+            );
+            let rows: Vec<_> = app::filtered_theme_rows(&app.themes, &picker.query)
+                .into_iter()
+                .map(|index| {
+                    let theme = &app.themes[index];
+                    // One cell per role so the selector doubles as a palette
+                    // legend: background+text, accent, success, warn, error.
+                    let swatch = |rgb: Rgb, backdrop: Option<Rgb>| {
+                        let style = match backdrop {
+                            Some(bg) => Style::default().fg(c.color(rgb)).bg(c.color(bg)),
+                            None => Style::default().fg(c.color(rgb)),
+                        };
+                        Cell::from("██").style(style)
+                    };
+                    let current = app.settings.theme == theme.name;
+                    Row::new(vec![
+                        swatch(theme.palette.text, Some(theme.palette.background)),
+                        swatch(theme.palette.accent, None),
+                        swatch(theme.palette.success, None),
+                        swatch(theme.palette.warning, None),
+                        swatch(theme.palette.error, None),
+                        Cell::from(format!(
+                            " {}{}",
+                            theme.display_name,
+                            if current { " ●" } else { "" }
+                        ))
+                        .style(if current {
+                            Style::default().fg(c.accent).add_modifier(Modifier::BOLD)
+                        } else {
+                            c.value()
+                        }),
+                    ])
+                })
+                .collect();
+            let count = rows.len();
+            if count == 0 {
+                frame.render_widget(Paragraph::new(t(Text::NoMatches)).style(c.label()), list);
+            } else {
+                render_table(
+                    frame,
+                    list,
+                    TableSpec {
+                        header: vec!["", "", "", "", "", t(Text::Theme)],
+                        widths: vec![
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Length(2),
+                            C::Min(16),
+                        ],
+                        rows,
+                        highlight: c.select(),
+                    },
+                    c,
+                    &mut picker.table,
+                );
+                table_hits(hits, list, picker.table.offset(), count, true);
+            }
+        }
         Dialog::Picker(picker) => match picker {
             Picker::Loading { .. } => {
                 frame.render_widget(Paragraph::new(t(Text::Loading)).style(c.label()), body)
@@ -1451,7 +1542,10 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         Paragraph::new(hint).style(Style::default().fg(c.accent)),
         footer,
     );
-    if matches!(dialog, Dialog::Confirm(_) | Dialog::Input { .. }) {
+    if matches!(
+        dialog,
+        Dialog::Confirm(_) | Dialog::Input { .. } | Dialog::ThemePicker(_)
+    ) {
         let (width, _) = hint
             .split_once("   ")
             .map_or((hint.width(), ""), |(first, second)| {

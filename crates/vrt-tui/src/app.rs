@@ -273,6 +273,31 @@ pub enum Dialog {
         error: Option<Text>,
     },
     Picker(Picker),
+    /// Theme selector: browses `App::themes` with live preview. `original`
+    /// holds the saved theme name restored by Esc.
+    ThemePicker(ThemePicker),
+}
+
+#[derive(Debug, Default)]
+pub struct ThemePicker {
+    pub table: TableState,
+    pub query: String,
+    pub original: String,
+}
+
+/// Case-insensitive name filter over the theme list: indexes into `themes`.
+pub fn filtered_theme_rows(themes: &[Theme], query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    themes
+        .iter()
+        .enumerate()
+        .filter(|(_, theme)| {
+            query.is_empty()
+                || theme.name.to_lowercase().contains(&query)
+                || theme.display_name.to_lowercase().contains(&query)
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 pub enum Picker {
     Loading {
@@ -362,7 +387,7 @@ pub struct App {
     processes: Option<JoinHandle<Result<Vec<ProcessInfo>, Text>>>,
     next_sample: Instant,
     metrics_unavailable: bool,
-    themes: Vec<Theme>,
+    pub(crate) themes: Vec<Theme>,
 }
 
 impl App {
@@ -700,6 +725,16 @@ impl App {
         }
     }
     pub fn move_row(&mut self, by: isize) {
+        if let Some(Dialog::ThemePicker(picker)) = &mut self.dialog {
+            let rows = filtered_theme_rows(&self.themes, &picker.query);
+            move_selection(&mut picker.table, rows.len(), by);
+            if let Some(selected) = picker.table.selected()
+                && let Some(&index) = rows.get(selected)
+            {
+                self.theme = self.themes[index].clone();
+            }
+            return;
+        }
         if let Some(Dialog::Picker(picker)) = &mut self.dialog {
             match picker {
                 Picker::Files { entries, table, .. } => move_selection(table, entries.len(), by),
@@ -759,6 +794,56 @@ impl App {
 
     pub fn cycle_flag_style(&mut self) {
         self.set_flag_style(self.flag_style.next());
+    }
+
+    /// Open the theme selector on the saved theme. Arrow navigation previews
+    /// instantly, Enter applies and saves, Esc restores `original`.
+    pub fn open_theme_picker(&mut self) {
+        let original = self.settings.theme.clone();
+        let index = self
+            .themes
+            .iter()
+            .position(|theme| theme.name == original)
+            .unwrap_or(0);
+        self.dialog = Some(Dialog::ThemePicker(ThemePicker {
+            table: TableState::default().with_selected(Some(index)),
+            query: String::new(),
+            original,
+        }));
+    }
+
+    /// Recompute the filtered list after a query change: clamp the selection
+    /// and preview the theme under the cursor.
+    fn theme_picker_filter(&mut self, picker: &mut ThemePicker) {
+        let rows = filtered_theme_rows(&self.themes, &picker.query);
+        let selected =
+            (!rows.is_empty()).then(|| picker.table.selected().unwrap_or(0).min(rows.len() - 1));
+        picker.table.select(selected);
+        if let Some(selected) = selected
+            && let Some(&index) = rows.get(selected)
+        {
+            self.theme = self.themes[index].clone();
+        }
+    }
+
+    /// Restore the theme the selector was opened with (Esc, preview cancelled).
+    fn restore_theme(&mut self, original: &str) {
+        if self.theme.name == original {
+            return;
+        }
+        self.theme = self
+            .themes
+            .iter()
+            .find(|theme| theme.name == original)
+            .cloned()
+            .unwrap_or_else(|| {
+                // The saved theme may come from user themes that are gone.
+                vrt_themes::builtin_themes()
+                    .into_iter()
+                    .find(|theme| theme.name == "default")
+                    .unwrap_or_else(|| self.themes[0].clone())
+            });
+        self.event(Level::Info, Text::ThemeRestored);
     }
 
     /// Localized tray strings built from the current language, session and theme.

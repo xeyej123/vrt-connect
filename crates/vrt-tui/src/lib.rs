@@ -259,6 +259,14 @@ fn mouse(
                         if double {
                             app.key(key(KeyCode::Enter));
                         }
+                    } else if let Some(Dialog::ThemePicker(picker)) = &mut app.dialog {
+                        picker.table.select(Some(row));
+                        if double {
+                            app.key(key(KeyCode::Enter));
+                        } else {
+                            // Clicking a row previews it, like the arrow keys.
+                            app.move_row(0);
+                        }
                     }
                 }
                 None => {}
@@ -568,6 +576,135 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.store.list().len(), 1);
         assert_eq!(app.status(), Text::Offline);
+    }
+
+    /// The theme selector previews instantly, filters by name, applies on
+    /// Enter and restores the previous theme on Esc without saving.
+    #[test]
+    fn theme_selector_previews_restores_and_applies() {
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Settings);
+        let row = Setting::ALL
+            .iter()
+            .position(|setting| matches!(setting, Setting::Theme))
+            .unwrap();
+        app.tables[Page::Settings.index()].select(Some(row));
+        let key = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        let type_text = |app: &mut App, text: &str| {
+            for ch in text.chars() {
+                app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            }
+        };
+
+        key(&mut app, KeyCode::Enter);
+        assert!(matches!(app.dialog, Some(Dialog::ThemePicker(_))));
+        // The list is present with the saved theme marked.
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &mut app);
+            })
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(100)
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Crimson"), "{screen}");
+        assert!(screen.contains("●"), "{screen}: current theme unmarked");
+
+        // Typing filters and previews instantly, without touching settings.
+        type_text(&mut app, "paper");
+        assert_eq!(app.theme.name, "paper");
+        assert_eq!(app.settings.theme, "default");
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &mut app);
+            })
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(100)
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Paper"), "{screen}");
+        // Esc restores the theme the selector was opened with.
+        key(&mut app, KeyCode::Esc);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.theme.name, "default");
+        assert_eq!(app.settings.theme, "default");
+        assert_eq!(storage.load_settings().unwrap().theme, "default");
+
+        // Reopen, filter again and apply with Enter: saved and live.
+        key(&mut app, KeyCode::Enter);
+        type_text(&mut app, "paper");
+        key(&mut app, KeyCode::Enter);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.settings.theme, "paper");
+        assert_eq!(app.theme.name, "paper");
+        assert_eq!(storage.load_settings().unwrap().theme, "paper");
+
+        // A query that matches nothing keeps the dialog open and harmless.
+        key(&mut app, KeyCode::Enter);
+        type_text(&mut app, "zzz");
+        assert_eq!(app.theme.name, "paper");
+        key(&mut app, KeyCode::Enter);
+        assert!(matches!(app.dialog, Some(Dialog::ThemePicker(_))));
+        assert_eq!(app.settings.theme, "paper");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.theme.name, "paper");
+
+        // Arrow navigation previews every theme in both directions.
+        key(&mut app, KeyCode::Right);
+        assert_eq!(app.settings.theme, "default");
+        key(&mut app, KeyCode::Left);
+        assert_eq!(app.settings.theme, "paper");
+    }
+
+    /// The light Paper theme repaints the whole surface with its warm
+    /// background; nothing falls back to a hardcoded dark ground.
+    #[test]
+    fn paper_theme_recolors_all_pages() {
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        let paper = vrt_themes::builtin_themes()
+            .into_iter()
+            .find(|theme| theme.name == "paper")
+            .unwrap();
+        app.theme = paper;
+        for page in Page::ALL {
+            app.set_page(page);
+            let (_, bg) = draw_text(&mut app, 80, 24);
+            assert_eq!(
+                bg,
+                Color::Rgb(0xEE, 0xEA, 0xE0),
+                "{}: background must stay warm paper",
+                app.t(page.title())
+            );
+        }
+        // The theme selector applies it with the same guarantee.
+        app.open_theme_picker();
+        app.paste("paper");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.set_page(Page::Dashboard);
+        let (_, bg) = draw_text(&mut app, 80, 24);
+        assert_eq!(bg, Color::Rgb(0xEE, 0xEA, 0xE0));
     }
 
     /// The Profiles table must show TCP and proxy latency as separate columns,
