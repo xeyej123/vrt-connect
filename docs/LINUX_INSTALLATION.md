@@ -1,0 +1,102 @@
+# VRT Connect — Linux installation
+
+Target: Ubuntu 24.04 LTS or newer (glibc ≥ 2.39). Debian 13 and other systemd
+distributions with the same glibc should work; only Ubuntu was exercised for
+this port.
+
+## From a Debian package
+
+```sh
+sudo apt install ./vrt-connect_0.1.0~alpha.9_amd64.deb
+```
+
+The package:
+
+- installs `/usr/bin/vrt` and the cores under `/usr/lib/vrt-connect/cores/`
+  (sing-box 1.14.6, Xray 26.11.9 with `geoip.dat`/`geosite.dat`);
+- creates the `vrtvpn` system group (`systemd-sysusers`);
+- adds the installing user (`$SUDO_USER`, else `logname`) to `vrtvpn`;
+- enables and starts `vrt-tunnel.service`;
+- installs the desktop entry and icon.
+
+**Sign out and back in.** Group membership is only applied to new sessions. The
+service starts immediately, but your current shell cannot open the socket until
+you log in again. `vrt doctor` reports this precisely.
+
+Verify:
+
+```sh
+vrt doctor
+systemctl status vrt-tunnel.service
+```
+
+Expected on a healthy install: `[PASS] VRT service`, `[PASS] vrtvpn group`,
+`[PASS] User group membership`, `[PASS] Control socket`, `[PASS] TUN
+availability`, `[PASS] nftables`, `[PASS] sing-box`, `[PASS] Xray`.
+
+## First connection
+
+```sh
+vrt profiles                      # empty at first
+vrt import ./subscription.txt     # or: vrt subscribe < url.txt
+```
+
+Start the TUI (`vrt`) and connect from the Dashboard, or use the CLI:
+
+```sh
+vrt run 1 --tun
+```
+
+Disconnect with the TUI or `Ctrl+C` in the CLI and wait for the confirmation.
+
+## Upgrading
+
+```sh
+sudo apt install ./vrt-connect_<new>_amd64.deb
+```
+
+The maintainer scripts distinguish a fresh install, an upgrade and a reinstall
+after removal. User data lives in XDG directories and is never touched by the
+package:
+
+- `~/.config/vrtconnect` — `config.json`, profiles, subscriptions, themes
+- `~/.local/state/vrtconnect` — logs
+- `~/.cache/vrtconnect` — cache
+
+The service state chosen by the administrator is preserved on upgrade.
+
+## Removing
+
+```sh
+sudo apt remove vrt-connect
+```
+
+This stops and disables the service and removes package files. It does not
+delete user configuration; remove `~/.config/vrtconnect` yourself if you want a
+clean slate. `vrt doctor` is a separate binary file, so diagnostics remain
+available until the package is removed.
+
+## Building from source
+
+Requirements: Rust 1.85+ (edition 2024), a C toolchain and linker (`gcc`), and
+the two core binaries:
+
+```sh
+git clone https://github.com/xeyej123/vrt-connect
+cd vrt-connect
+# place cores at cores/sing-box/1.14.6/sing-box and cores/xray/26.11.9/{xray,geoip.dat,geosite.dat}
+cargo build --release -p vrt-cli --bin vrt
+scripts/linux/package-debian.sh --skip-build   # writes dist/vrt-connect_*.deb
+```
+
+Without the package you can run the client directly from the checkout; it
+discovers `./cores/`. The system TUN service still has to be installed
+separately (copy the unit, run `systemd-sysusers`, enable the unit), so the
+package is the supported path for TUN.
+
+## Requirements on the target
+
+- systemd, nftables (`nft`), iproute2 (`ip`)
+- `/dev/net/tun` (`sudo modprobe tun` if missing)
+- IPv4 connectivity; IPv6 is optional and can be disabled in Settings
+- the `vrtvpn` group and membership for the desktop user

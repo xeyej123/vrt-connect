@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Linux Edition restored and ported onto the current shared codebase (Windows alpha.9) instead of the stale `linux/full-port` fork. Linux-only code is isolated behind `cfg(target_os = "linux")`; the TUI, profiles, subscriptions, configuration model, themes and split-rule model stay shared.
+- Linux per-application split tunneling: real `/proc` process discovery for `vrt apps` and the TUI picker (races, permissions and kernel threads handled per entry), and DIRECT/TUNNEL/BLOCK compilation into sing-box `process_path` rules. Paths are absolute, case-sensitive and canonicalised, and the kernel's ` (deleted)` marker is stripped so rules survive upgrades.
+- `vrt doctor` with PASS/WARN/FAIL checks for the distribution, systemd, the service, the `vrtvpn` group, group membership, socket permissions, TUN, nftables, both cores, DNS backend, IPv4/IPv6, routes, process discovery and the split backend, each with a safe remediation, plus `--json` and a non-zero exit on failures.
+- Rootless Debian package builder (`scripts/linux/package-debian.sh`) and Linux/Windows CI workflows. The package ships Xray's `geoip.dat`/`geosite.dat`, without which the generated routing is rejected.
+
+### Fixed
+
+- Linux installations never added the user to the `vrtvpn` group, so the service was active but the client could not open the control socket. The installer now adds the installing user and the diagnosis explains the required re-login.
+- `vrt apps` and the application picker failed on Linux with a Windows-only process API error.
+- Enabling any application rule made Linux TUN refuse to connect; the IPC protocol now carries split mode, rules and the IPv6 preference.
+- `vrt doctor` misreported a stopped service as "not installed" and ignored workspace cores.
+- `vrt routes` and the tray hint were advertised on Linux although both are Windows-only.
+- Xray proxy sessions failed to start against Xray 26.11.9 because the package did not include its geodata files.
+
 ## [0.1.0-alpha.9] - 2026-12-09
 
 ### Added

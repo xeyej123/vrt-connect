@@ -1,0 +1,107 @@
+# VRT Connect — Linux development
+
+## Layout
+
+```
+crates/vrt-tui           Ratatui interface (shared)
+crates/vrt-cli           `vrt` binary, subcommands, Linux daemon entry points
+crates/vrt-core          backend, config generation, split rules, metrics
+crates/vrt-core/src/linux.rs         resolver, `vrt doctor`, public IP
+crates/vrt-core/src/linux/tunnel.rs  systemd daemon and socket client
+crates/vrt-core/src/linux/process.rs /proc process discovery
+crates/vrt-config        settings and XDG storage
+packaging/linux          unit, sysusers, maintainer scripts, desktop, icon
+scripts/linux            TUN namespace tests, Debian builder
+```
+
+## Build and test
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+Cores are discovered from `./cores/<name>/<version>/<binary>` and from
+`/usr/lib/vrt-connect/cores`. Tests that need a core skip when it is absent, so
+`cargo test` works on a bare checkout; download the pinned cores to run them for
+real:
+
+- sing-box 1.14.6 — `sing-box-1.14.6-linux-amd64.tar.gz`
+- Xray 26.11.9 — `Xray-linux-64.zip` (keep `geoip.dat` and `geosite.dat`)
+
+## Packaging
+
+```sh
+cargo build --release -p vrt-cli --bin vrt
+scripts/linux/package-debian.sh            # builds the binary and the .deb
+scripts/linux/package-debian.sh --skip-build --out /tmp/out
+```
+
+The script assembles the tree and calls `dpkg-deb --root-owner-group`, so no
+root and no debhelper are required. Maintainer scripts live in
+`packaging/linux/debian/`; shared install logic is `packaging/linux/service-setup`.
+
+## Privileged testing
+
+The TUN path needs `CAP_NET_ADMIN` and nftables. `scripts/linux/test-tun.sh`
+keeps everything inside a private network namespace:
+
+```sh
+scripts/linux/test-tun.sh ./target/release/vrt ./cores/sing-box/1.14.6/sing-box
+```
+
+It requires a kernel that allows unprivileged user namespaces. On Ubuntu 24.04+
+AppArmor restricts them; the CI job relaxes
+`kernel.apparmor_restrict_unprivileged_userns` on the ephemeral runner. On a
+development machine use a VM, never the host with a live VPN.
+
+For manual VM testing, capture the baseline first:
+
+```sh
+ip -4 addr; ip -6 addr; ip route show table all; ip rule show
+nft list ruleset; cat /etc/resolv.conf
+```
+
+then connect, test, disconnect, and diff against the baseline.
+
+## Platform code conventions
+
+- Anything Windows-specific stays behind `#[cfg(windows)]`; anything Linux-only
+  behind `#[cfg(target_os = "linux")]`. “Not this platform” branches use
+  `#[cfg(not(any(windows, target_os = "linux")))]` so the code stays honest on
+  other Unixes.
+- Shared crates must keep compiling for Windows. Before pushing, run:
+
+  ```sh
+  cargo check --workspace --all-targets --target x86_64-pc-windows-gnu
+  ```
+
+  (requires `rustup target add x86_64-pc-windows-gnu` and a mingw GCC).
+- Do not fork shared logic for Linux. The split compiler, config generator,
+  storage model and TUI are common; only syscalls and service plumbing differ.
+- New user-visible strings go through `crates/vrt-tui/src/i18n.rs` with both
+  English and Russian text.
+
+## Adding a Linux diagnostic
+
+Add a `Check` in `crates/vrt-core/src/linux.rs::diagnostics`. Return a `detail`
+with observed state and, for failures, a concrete safe `fix`. Never print
+profile secrets, subscription URLs or tokens. `vrt doctor` exits non-zero when
+any check fails, which makes it usable in CI.
+
+## Release checklist (Linux)
+
+1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`,
+   `cargo test --workspace`.
+2. Windows cross-check.
+3. Build the `.deb` and install it on a clean Ubuntu VM as a normal user.
+4. Sign out/in, then `vrt doctor` — all PASS except optional IPv6.
+5. Connect with a test profile; verify IPv4/IPv6, DNS, TCP/UDP, QUIC.
+6. Add a Minecraft/JVM rule from the process picker; verify the process really
+   uses the selected path.
+7. Disconnect; diff network state against the baseline.
+8. `SIGKILL` the daemon; confirm `ExecStopPost` restores the network.
+9. Upgrade over the previous version; confirm settings, profiles and rules
+   survive. Remove; confirm no system files remain and user data is intact.
