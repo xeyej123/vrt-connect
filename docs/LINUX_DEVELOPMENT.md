@@ -57,6 +57,28 @@ AppArmor restricts them; the CI job relaxes
 `kernel.apparmor_restrict_unprivileged_userns` on the ephemeral runner. On a
 development machine use a VM, never the host with a live VPN.
 
+### Recommended VM loop
+
+Any Ubuntu 24.04 VM with root works. A rootless QEMU/KVM setup is enough:
+boot an official cloud image with a cloud-init seed, install the built `.deb`,
+then run both suites against the packaged paths:
+
+```sh
+sudo scripts/linux/test-tun.sh   /usr/bin/vrt /usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box
+sudo scripts/linux/test-split.sh /usr/bin/vrt /usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box
+```
+
+The split test needs `tcpdump` for the DNS-egress assertion and two JREs plus
+`javac` for the Java case (`openjdk-21-jdk-headless`, `openjdk-17-jre-headless`);
+it skips those assertions with a message when they are missing. Because
+`tcpdump` drops privileges it captures nothing inside a user namespace unless
+started with `-Z root`.
+
+For the installed service (not a namespace), test DNS from a detached script:
+bring the tunnel up, send queries, and capture the uplink with
+`tcpdump -i <iface> -Z root port 53`. The tunnel blocks the SSH session itself,
+so the script must always disconnect and write its log to a file.
+
 For manual VM testing, capture the baseline first:
 
 ```sh

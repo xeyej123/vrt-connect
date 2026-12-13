@@ -1,8 +1,14 @@
 # VRT Connect — Linux installation
 
-Target: Ubuntu 24.04 LTS or newer (glibc ≥ 2.39). Debian 13 and other systemd
-distributions with the same glibc should work; only Ubuntu was exercised for
-this port.
+Target: **Ubuntu 24.04 LTS or newer** (glibc ≥ 2.39). Install, service, TUN
+data path, DNS, split tunneling, upgrade and removal were verified on Ubuntu
+24.04.5. Debian 13 and other systemd distributions with glibc ≥ 2.39 are
+expected to work but were not exercised.
+
+Ubuntu 22.04 (glibc 2.35) is **not supported**: `apt` refuses the package with
+`Depends: libc6 (>= 2.39)`. The network code itself was tested there and works,
+but the released binary is built against 2.39 and prints a loader warning on
+2.35. Supporting it would require building releases on an older glibc.
 
 ## From a Debian package
 
@@ -63,18 +69,25 @@ package:
 - `~/.local/state/vrtconnect` — logs
 - `~/.cache/vrtconnect` — cache
 
-The service state chosen by the administrator is preserved on upgrade.
+The service state chosen by the administrator is preserved on upgrade. Verified
+in a VM: `0.1.0~alpha.9` → `0.1.0~alpha.9.1` kept the configuration byte for
+byte and left the unit enabled and active. `systemd` restarts a crashed daemon
+(`Restart=on-failure`, 2 s) after `ExecStopPost` restores the network.
 
 ## Removing
 
 ```sh
-sudo apt remove vrt-connect
+sudo apt remove vrt-connect     # or: sudo apt purge vrt-connect
 ```
 
 This stops and disables the service and removes package files. It does not
 delete user configuration; remove `~/.config/vrtconnect` yourself if you want a
 clean slate. `vrt doctor` is a separate binary file, so diagnostics remain
 available until the package is removed.
+
+The `vrtvpn` system group is kept after purge. Removing it would silently drop
+the membership of every account the administrator added, so it is left in
+place; `groupdel vrtvpn` after purge is safe if you really want it gone.
 
 ## Building from source
 

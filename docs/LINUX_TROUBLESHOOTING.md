@@ -102,6 +102,46 @@ gone).
 The tray is a Windows feature. On Linux the hint is not shown; pressing `H`
 reports that it is unavailable.
 
+## Kill switch
+
+There is no kill switch setting on Linux. While a session is active all
+unmarked traffic is dropped, so nothing leaks; after a failure the daemon
+restores the network on purpose. Setting `kill_switch` in `config.json` makes
+the connection fail with a clear error rather than being ignored. Do not expect
+a blocked network after a crash — that mode is not implemented.
+
+## Local network became unreachable
+
+Private ranges (`10/8`, `172.16/12`, `192.168/16`, link-local) keep a DIRECT
+exception and are reachable by default. If a LAN host is unreachable while
+connected, check the Split page for a BLOCK rule covering that application, and
+verify the route the kernel picked:
+
+```sh
+ip route get 192.168.1.1
+```
+
+## Service keeps restarting
+
+`Restart=on-failure` with `StartLimitIntervalSec=60` / `StartLimitBurst=5`
+stops after five failures in a minute. `systemctl status` then shows `failed`:
+
+```sh
+sudo journalctl -u vrt-tunnel -n 40
+sudo systemctl reset-failed vrt-tunnel && sudo systemctl start vrt-tunnel
+```
+
+Typical causes are listed in the table above (missing `ip`/`nft`, no
+`/dev/net/tun`, another VPN). After the start limit is hit the service stays
+down until you act; the network is restored, so this is safe.
+
+## `weak version 'GLIBC_2.39' not found`
+
+You are running the binary on Ubuntu 22.04 or another system with glibc < 2.39.
+`apt` refuses the package for this reason. The message comes from the dynamic
+loader and the command may still run, but the configuration is unsupported and
+unverified. Use Ubuntu 24.04 or newer.
+
 ## Removing and reinstalling
 
 ```sh

@@ -20,13 +20,13 @@ product.
 | Core logic | `crates/vrt-core/src/{backend,config_gen,split,metrics,process}.rs` | Core supervision, config generation, split rules | Shared, active |
 | Protocols / import | `crates/vrt-protocols`, `crates/vrt-subscriptions` | URI, Clash, Xray/sing-box JSON, subscriptions | Shared, active |
 | Linux backend | `crates/vrt-core/src/linux.rs` | Resolver access, `vrt doctor`, public IP | Restored, rewritten |
-| TUN daemon + client | `crates/vrt-core/src/linux/tunnel.rs` | systemd service, IPC, nftables, routes, sing-box launch | Restored, extended |
+| TUN daemon + client | `crates/vrt-core/src/linux/tunnel.rs` | systemd service, IPC, nftables, routes, sing-box launch | Restored, verified on 24.04 |
 | IPC | `crates/vrt-core/src/linux/tunnel.rs` (`Request`/`Reply`, `send`/`receive`) | Length-prefixed JSON over a Unix socket | Restored, extended to v3 |
 | Firewall | `crates/vrt-core/src/linux/tunnel.rs` (`guard_script`, `recover`) | nftables table `inet vrt_vpn`, DNS redirect | Restored |
 | DNS | `crates/vrt-core/src/linux/tunnel.rs` (`config`), `linux.rs` | DoH through the tunnel, port-53 redirect | Restored (partial DoH verification) |
-| Process discovery | `crates/vrt-core/src/linux/process.rs` | `/proc` scan for the application picker | **New** |
-| Split tunneling | `crates/vrt-core/src/split.rs`, `config_gen.rs` | DIRECT / TUNNEL / BLOCK compilation | Extended for Linux |
-| Service unit | `packaging/linux/vrt-tunnel.service` | systemd `Type=notify` unit | Restored, hardened |
+| Process discovery | `crates/vrt-core/src/linux/process.rs` | `/proc` scan for the application picker | **New**, verified on a live JRE |
+| Split tunneling | `crates/vrt-core/src/split.rs`, `config_gen.rs` | DIRECT / TUNNEL / BLOCK compilation | Extended, verified with real sockets |
+| Service unit | `packaging/linux/vrt-tunnel.service` | systemd `Type=notify` unit with watchdog and restart | Restored, hardened, verified |
 | Service account | `packaging/linux/vrt-tunnel.sysusers` | `vrtvpn` system group | Restored |
 | Installer logic | `packaging/linux/service-setup` | Group setup, enable/start/upgrade/remove | Restored, fixed |
 | Debian maintainer scripts | `packaging/linux/debian/{preinst,postinst,prerm,postrm}` | Fresh install vs upgrade vs reinstall | Restored |
@@ -35,7 +35,8 @@ product.
 | Icon | `packaging/linux/vrt-connect.png` | 256×256 launcher icon | Restored |
 | RPM spec | `packaging/linux/vrt-connect-linux.spec` | Fedora/openSUSE packaging | Restored, **out of date** |
 | Arch hooks | `packaging/linux/vrt-connect.install` | pacman install hooks | Restored |
-| TUN tests | `scripts/linux/test-tun.sh`, `scripts/linux/test-tun.py` | Namespace integration test | Restored |
+| TUN tests | `scripts/linux/test-tun.sh`, `scripts/linux/test-tun.py` | Namespace integration test | Restored, extended (MTU, LAN) |
+| Split tests | `scripts/linux/test-split.sh`, `scripts/linux/test-split.py` | Real per-process traffic, Java, DNS egress | **New** |
 | Unit/integration tests | `crates/**/src/**/tests`, `crates/vrt-core/tests` | Rust test suites | Extended |
 | CI | `.github/workflows/linux.yml`, `.github/workflows/windows.yml` | Build, lint, test, package | **New** |
 
@@ -75,5 +76,6 @@ unchanged:
 | --- | --- | --- |
 | Xray TUN | **NOT FOUND** | `Active::connect` rejects it with a clear error; sing-box is the TUN core. Add a second daemon path in `linux/tunnel.rs` if required. |
 | Scoped (per-destination) TUN routing | **NOT FOUND** | Linux routes the whole system. `vrt run --route` and the CLI reject scoped targets. |
+| Kill switch (fail-closed) | **NOT IMPLEMENTED** | No UI entry; the config flag is rejected. During a session the nft guard drops unmarked traffic; on failure the network is restored. |
 | Polkit policy | **NOT FOUND / not needed** | Access is granted by the `vrtvpn` group over a 0660 socket; no privileged GUI action exists. |
 | Polkit-based on-demand start | **NOT FOUND** | systemd enables the unit at install; a socket-activation unit is a possible future addition. |
