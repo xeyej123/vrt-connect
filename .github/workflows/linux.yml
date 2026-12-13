@@ -1,0 +1,105 @@
+name: Linux
+
+on:
+  push:
+    branches: [main, "linux/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SING_BOX_VERSION: 1.14.6
+  XRAY_VERSION: 26.11.9
+
+jobs:
+  check:
+    name: Format, lint and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-check
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  package:
+    name: Build Debian package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-package
+      - name: Download sing-box
+        run: |
+          set -eu
+          mkdir -p "cores/sing-box/${SING_BOX_VERSION}"
+          curl -fsSL -o /tmp/sing-box.tgz \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz"
+          tar -xzf /tmp/sing-box.tgz -C /tmp
+          install -m755 "/tmp/sing-box-${SING_BOX_VERSION}-linux-amd64/sing-box" \
+            "cores/sing-box/${SING_BOX_VERSION}/sing-box"
+      - name: Download Xray with geodata
+        run: |
+          set -eu
+          mkdir -p "cores/xray/${XRAY_VERSION}"
+          curl -fsSL -o /tmp/xray.zip \
+            "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip"
+          unzip -q -o /tmp/xray.zip -d /tmp/xray
+          install -m755 /tmp/xray/xray "cores/xray/${XRAY_VERSION}/xray"
+          install -m644 /tmp/xray/geoip.dat /tmp/xray/geosite.dat "cores/xray/${XRAY_VERSION}/"
+      - name: Build
+        run: cargo build --release -p vrt-cli --bin vrt
+      - name: Package
+        run: scripts/linux/package-debian.sh --skip-build
+      - name: Inspect package
+        run: |
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vrt-connect-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  tun-namespace:
+    name: TUN integration (network namespace)
+    runs-on: ubuntu-24.04
+    needs: package
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-tun
+      - name: Download sing-box
+        run: |
+          set -eu
+          mkdir -p "cores/sing-box/${SING_BOX_VERSION}"
+          curl -fsSL -o /tmp/sing-box.tgz \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz"
+          tar -xzf /tmp/sing-box.tgz -C /tmp
+          install -m755 "/tmp/sing-box-${SING_BOX_VERSION}-linux-amd64/sing-box" \
+            "cores/sing-box/${SING_BOX_VERSION}/sing-box"
+      - name: Build client
+        run: cargo build --release -p vrt-cli --bin vrt
+      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
+      # The runner is ephemeral and the test keeps all routes inside a private
+      # namespace, so relaxing that restriction here affects nothing else.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run TUN tests
+        run: scripts/linux/test-tun.sh "$PWD/target/release/vrt" "$PWD/cores/sing-box/${SING_BOX_VERSION}/sing-box"
