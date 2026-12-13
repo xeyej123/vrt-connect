@@ -50,14 +50,7 @@ pub fn compile_split_rules(mode: SplitMode, rules: &[SplitRule]) -> CompiledSpli
             // Windows paths are not.
             pattern.push_str("(?i)");
         }
-        pattern.push('^');
-        for ch in path.chars() {
-            if r"\.+*?()|[]{}^$".contains(ch) {
-                pattern.push('\\');
-            }
-            pattern.push(ch);
-        }
-        pattern.push('$');
+        push_process_pattern(&mut pattern, &path);
         let mut native = serde_json::json!({"inbound": "tun-in", "process_path_regex": [pattern]});
         match rule.action {
             RouteAction::Direct => {
@@ -107,17 +100,79 @@ fn is_full_exe_path(path: &str) -> bool {
 /// Resolve symlinks so rules written against `/usr/bin/java` match the
 /// resolved executable the kernel reports. Non-existent paths are kept
 /// verbatim so rules can be prepared before an application is installed.
+/// Snap revisions are folded back to `current`, which the compiler turns into
+/// a revision-independent pattern.
 #[cfg(not(windows))]
 fn resolve_path(path: String) -> String {
     match std::fs::canonicalize(&path) {
-        Ok(resolved) => resolved.to_string_lossy().into_owned(),
-        Err(_) => path,
+        Ok(resolved) => normalize_linux_path(&resolved.to_string_lossy()),
+        Err(_) => normalize_linux_path(&path),
     }
 }
 
 #[cfg(windows)]
 fn resolve_path(path: String) -> String {
     path
+}
+
+/// Fold `/snap/<name>/<revision>/...` to `/snap/<name>/current/...` and strip
+/// the kernel's ` (deleted)` marker. Pure string operation: the rule must stay
+/// usable even when the application is currently removed.
+pub fn normalize_linux_path(path: &str) -> String {
+    let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+    match split_snap(path) {
+        Some((name, revision, rest))
+            if !revision.is_empty() && revision.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            format!("/snap/{name}/current/{rest}")
+        }
+        _ => path.to_owned(),
+    }
+}
+
+/// Split `/snap/<name>/<revision>/<rest>` without allocating.
+fn split_snap(path: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = path.splitn(5, '/');
+    if parts.next() != Some("") || parts.next() != Some("snap") {
+        return None;
+    }
+    let name = parts.next().filter(|part| !part.is_empty())?;
+    let revision = parts.next().filter(|part| !part.is_empty())?;
+    let rest = parts.next().filter(|part| !part.is_empty())?;
+    Some((name, revision, rest))
+}
+
+/// Append an anchored process pattern. On Linux a `current` Snap path matches
+/// any numeric revision, so refreshing the snap does not silently disable the
+/// rule.
+fn push_process_pattern(pattern: &mut String, path: &str) {
+    pattern.push('^');
+    #[cfg(not(windows))]
+    if let Some((name, rest)) = snap_current(path) {
+        pattern.push_str("/snap/");
+        push_escaped(pattern, name);
+        pattern.push_str("/[0-9]+/");
+        push_escaped(pattern, rest);
+        pattern.push('$');
+        return;
+    }
+    push_escaped(pattern, path);
+    pattern.push('$');
+}
+
+#[cfg(not(windows))]
+fn snap_current(path: &str) -> Option<(&str, &str)> {
+    split_snap(path)
+        .and_then(|(name, revision, rest)| (revision == "current").then_some((name, rest)))
+}
+
+fn push_escaped(pattern: &mut String, value: &str) {
+    for ch in value.chars() {
+        if r"\.+*?()|[]{}^$".contains(ch) {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
 }
 
 /// Effective action for a process under the current mode, given matched rules.
@@ -139,7 +194,7 @@ pub fn normalize_exe_path(path: &str) -> String {
     if cfg!(windows) {
         cleaned.to_lowercase()
     } else {
-        cleaned
+        normalize_linux_path(&cleaned)
     }
 }
 
@@ -176,14 +231,15 @@ pub fn rule_matches(rule: &SplitRule, process_path: &str) -> bool {
     }
 }
 
-/// Unix paths are case-sensitive and absolute-only.
+/// Unix paths are case-sensitive and absolute-only. Snap revisions compare
+/// equal to the stable `current` form.
 #[cfg(not(windows))]
 pub fn rule_matches(rule: &SplitRule, process_path: &str) -> bool {
     if !rule.enabled {
         return false;
     }
-    let rp = clean_exe_path(&rule.path);
-    let pp = clean_exe_path(process_path);
+    let rp = normalize_linux_path(&clean_exe_path(&rule.path));
+    let pp = normalize_linux_path(&clean_exe_path(process_path));
     rp.starts_with('/') && rp == pp
 }
 
@@ -250,6 +306,71 @@ mod tests {
             pattern.starts_with("^/usr/lib/jvm/java/bin/java$"),
             "{pattern}"
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_patterns_escape_regex_metacharacters_literally() {
+        let r = rule("/opt/My App (x86)/tool+1", RouteAction::Tunnel);
+        let compiled = compile_split_rules(SplitMode::Include, &[r]);
+        assert_eq!(compiled.error(), None);
+        assert_eq!(
+            compiled.rules[0]["process_path_regex"][0],
+            r"^/opt/My App \(x86\)/tool\+1$"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn snap_current_rule_matches_every_revision() {
+        let r = rule(
+            "/snap/firefox/current/usr/lib/firefox/firefox",
+            RouteAction::Tunnel,
+        );
+        let compiled = compile_split_rules(SplitMode::Include, std::slice::from_ref(&r));
+        assert_eq!(compiled.error(), None);
+        assert_eq!(
+            compiled.rules[0]["process_path_regex"][0],
+            "^/snap/firefox/[0-9]+/usr/lib/firefox/firefox$"
+        );
+        assert!(rule_matches(
+            &r,
+            "/snap/firefox/9036/usr/lib/firefox/firefox"
+        ));
+        // A rule written against a concrete revision keeps working after a
+        // refresh, and a snapshot install is still a distinct path.
+        let revision = rule(
+            "/snap/firefox/9036/usr/lib/firefox/firefox",
+            RouteAction::Direct,
+        );
+        assert!(rule_matches(
+            &revision,
+            "/snap/firefox/9100/usr/lib/firefox/firefox"
+        ));
+        assert!(!rule_matches(
+            &revision,
+            "/snap/firefox/9036/usr/lib/firefox/crashhelper"
+        ));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn symlinked_rule_resolves_to_the_kernel_executable_target() {
+        let root = std::env::temp_dir().join(format!("vrt-split-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let real = root.join("real-app");
+        let link = root.join("app-link");
+        std::fs::write(&real, b"\x7fELF").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let r = rule(link.to_str().unwrap(), RouteAction::Tunnel);
+        let compiled = compile_split_rules(SplitMode::Include, &[r]);
+        let pattern = compiled.rules[0]["process_path_regex"][0].as_str().unwrap();
+        let mut expected = String::from("^");
+        push_escaped(&mut expected, real.to_str().unwrap());
+        expected.push('$');
+        assert_eq!(pattern, expected);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(not(windows))]

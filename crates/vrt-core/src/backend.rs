@@ -105,7 +105,14 @@ impl CoreManager {
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| p.is_dir())
                 .collect();
-            versions.sort();
+            versions.sort_by_cached_key(|path| {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                (crate::version_key(&name), name)
+            });
             versions.reverse();
             versions
                 .into_iter()
@@ -170,9 +177,17 @@ impl CoreManager {
         let kind = select_core(profile, mode, settings.preferred_core.as_deref())?;
         let mut opts = GenOptions::from_settings(settings, mode);
         opts.system_dns_servers = system_dns_servers.to_vec();
+        // The adapter catalog is a Windows API. Linux keeps private ranges
+        // direct through the generator's default rule, so the Windows-only
+        // setting is not consulted (and cannot make a session fail here).
+        #[cfg(windows)]
         if settings.bypass_local_network {
             opts.local_networks = crate::local_network::detect()
                 .map_err(|error| BackendError::LocalNetworks(error.to_string()))?;
+        }
+        #[cfg(not(windows))]
+        {
+            opts.bypass_local_network = false;
         }
         let metrics = match kind {
             CoreKind::SingBox => crate::metrics::MetricsClient::singbox(opts.clash_api_port),
@@ -590,6 +605,29 @@ mod tests {
             select_core(&vless, RoutingMode::SystemProxy, None).unwrap(),
             CoreKind::SingBox
         );
+    }
+
+    #[test]
+    fn discovery_prefers_the_numerically_newest_version() {
+        let root = std::env::temp_dir().join(format!("vrt-core-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (name, version, exe) in [
+            ("sing-box", "1.9.0", "sing-box"),
+            ("sing-box", "1.14.6", "sing-box"),
+            ("xray", "9.99.99", "xray"),
+            ("xray", "26.11.9", "xray"),
+        ] {
+            let directory = root.join("cores").join(name).join(version);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join(exe), b"binary").unwrap();
+        }
+        let manager = CoreManager::discover(&root, root.join("state"));
+        assert_eq!(
+            manager.singbox_exe,
+            Some(root.join("cores/sing-box/1.14.6/sing-box"))
+        );
+        assert_eq!(manager.xray_exe, Some(root.join("cores/xray/26.11.9/xray")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

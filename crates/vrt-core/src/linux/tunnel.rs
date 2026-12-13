@@ -333,8 +333,16 @@ async fn policy_rule(family: &str, action: &str, source: &str) -> io::Result<()>
     Ok(())
 }
 
-async fn install_routes() -> io::Result<()> {
-    for family in ["-4", "-6"] {
+/// Families the tunnel installs routes for. With IPv6 disabled there is
+/// nothing to route into the TUN; leaving it un-routed is deliberate because
+/// the nftables guard drops unmarked output, so IPv6 cannot leak around an
+/// IPv4-only tunnel.
+fn route_families(ipv6: bool) -> &'static [&'static str] {
+    if ipv6 { &["-4", "-6"] } else { &["-4"] }
+}
+
+async fn install_routes(ipv6: bool) -> io::Result<()> {
+    for &family in route_families(ipv6) {
         ip(&[
             family, "route", "add", "default", "dev", TUN, "table", TABLE,
         ])
@@ -343,11 +351,14 @@ async fn install_routes() -> io::Result<()> {
             policy_rule(family, "add", source).await?;
         }
     }
-    check_routes().await
+    check_routes(ipv6).await
 }
 
-async fn check_routes() -> io::Result<()> {
+async fn check_routes(ipv6: bool) -> io::Result<()> {
     for (family, probe) in [("-4", "198.51.100.1"), ("-6", "2001:db8::1")] {
+        if !route_families(ipv6).contains(&family) {
+            continue;
+        }
         let route: Value =
             serde_json::from_slice(&ip(&[family, "-j", "route", "get", probe]).await?)?;
         if route[0]["dev"] != TUN {
@@ -550,7 +561,7 @@ async fn serve(stream: &mut UnixStream, engine: &Path) -> io::Result<()> {
     };
     let prepared = async {
         let index = index().await?;
-        install_routes().await?;
+        install_routes(request.ipv6).await?;
         let pid = core
             .pid()
             .ok_or_else(|| io::Error::other("core has no process ID"))?;
@@ -580,7 +591,7 @@ async fn serve(stream: &mut UnixStream, engine: &Path) -> io::Result<()> {
                     if !core.is_running() {
                         return Err(io::Error::other("sing-box exited"));
                     }
-                    check_routes().await?;
+                    check_routes(request.ipv6).await?;
                 }
             }
         }
@@ -613,16 +624,53 @@ fn notify_systemd(message: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Prefer the configured engine, but fall back to the highest packaged
+/// sing-box version so a core upgrade does not require editing the unit's
+/// default path.
+fn discover_engine(packaged_root: &Path, requested: &Path) -> io::Result<std::path::PathBuf> {
+    if requested.is_file() {
+        return Ok(requested.to_path_buf());
+    }
+    let mut versions: Vec<std::path::PathBuf> = std::fs::read_dir(packaged_root)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort_by_cached_key(|path| {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        (crate::version_key(&name), name)
+    });
+    versions.reverse();
+    versions
+        .into_iter()
+        .map(|version| version.join("sing-box"))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "sing-box core not found at {} or under {}",
+                    requested.display(),
+                    packaged_root.display()
+                ),
+            )
+        })
+}
+
 /// Run under the system service account. Socket directory permissions grant access.
 pub async fn daemon(socket: &Path, engine: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
+    let engine = discover_engine(Path::new("/usr/lib/vrt-connect/cores/sing-box"), engine)?;
     let listener = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))?;
     notify_systemd("READY=1")?;
     let service = async {
         loop {
             let (mut stream, _) = listener.accept().await?;
-            match serve(&mut stream, engine).await {
+            match serve(&mut stream, &engine).await {
                 Ok(()) => {}
                 Err(error) => {
                     // Return only an error category to the client. Never log the request.
@@ -682,9 +730,11 @@ mod tests {
     #[tokio::test]
     async fn linux_rejects_unimplemented_tun_modes_before_connecting() {
         let profile = vrt_protocols::uri::parse_uri("socks://127.0.0.1:1080#t").unwrap();
-        let mut settings = AppSettings::default();
+        let mut settings = AppSettings {
+            preferred_core: Some("xray".into()),
+            ..Default::default()
+        };
 
-        settings.preferred_core = Some("xray".into());
         let error = rejection(&profile, &settings).await;
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
         assert!(error.to_string().contains("Xray TUN"));
@@ -724,6 +774,34 @@ mod tests {
             "application rule must reach the daemon config"
         );
         assert_eq!(parsed["experimental"]["clash_api"]["secret"], "secret");
+    }
+
+    #[test]
+    fn packaged_engine_is_discovered_when_the_unit_path_is_stale() {
+        let root = std::env::temp_dir().join(format!("vrt-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for version in ["1.9.0", "1.14.6", "1.15.0"] {
+            let directory = root.join(version);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("sing-box"), b"binary").unwrap();
+        }
+        let missing = root.join("does-not-exist");
+        assert_eq!(
+            discover_engine(&root, &missing).unwrap(),
+            root.join("1.15.0/sing-box")
+        );
+        assert_eq!(
+            discover_engine(&root, &root.join("1.14.6/sing-box")).unwrap(),
+            root.join("1.14.6/sing-box")
+        );
+        assert!(discover_engine(&root.join("empty"), &missing).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ipv6_disabled_installs_ipv4_routes_only() {
+        assert_eq!(route_families(true), ["-4", "-6"]);
+        assert_eq!(route_families(false), ["-4"]);
     }
 
     #[test]

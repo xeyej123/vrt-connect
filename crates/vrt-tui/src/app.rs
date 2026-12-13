@@ -13,9 +13,13 @@ use tokio::task::JoinHandle;
 use vrt_config::{
     AppSettings, DnsMode, Language, RouteAction, RoutingMode, SplitMode, SplitRule, Storage,
 };
+#[cfg(target_os = "linux")]
+use vrt_core::linux::apps::InstalledApp;
+#[cfg(windows)]
+use vrt_core::local_network;
 use vrt_core::{
     BackendError, CoreManager, RunningCore,
-    local_network::{self, LocalNetwork},
+    local_network::LocalNetwork,
     metrics::{ConnectionSnapshot, MetricsClient, TrafficSnapshot, rates},
     probe::{ProbeCache, ProbeResult, ProbeUpdate, Prober},
 };
@@ -73,7 +77,13 @@ impl Page {
             Self::Dashboard => Text::DashboardKeys,
             Self::Profiles => Text::ProfileKeys,
             Self::Subscriptions => Text::SubscriptionKeys,
-            Self::Split => Text::SplitKeys,
+            Self::Split => {
+                if cfg!(target_os = "linux") {
+                    Text::SplitKeysLinux
+                } else {
+                    Text::SplitKeys
+                }
+            }
             Self::Connections => Text::ConnectionKeys,
             Self::Logs => Text::LogKeys,
             Self::Settings => Text::SettingKeys,
@@ -192,6 +202,20 @@ impl Setting {
         Self::Language,
         Self::Flags,
     ];
+    /// Settings shown by this edition. The notification area exists only in a
+    /// Windows session, and Linux keeps private ranges direct unconditionally,
+    /// so those settings are not presented on Linux.
+    pub fn visible() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|setting| cfg!(windows) || !setting.windows_only())
+    }
+    fn windows_only(self) -> bool {
+        matches!(
+            self,
+            Self::TrayEnabled | Self::TrayMinimize | Self::TrayClose | Self::LocalBypass
+        )
+    }
     pub fn title(self) -> Text {
         match self {
             Self::Core => Text::Core,
@@ -303,6 +327,8 @@ pub enum Picker {
     Loading {
         path: Option<PathBuf>,
     },
+    #[cfg(target_os = "linux")]
+    LoadingApps,
     Files {
         path: PathBuf,
         entries: Vec<FileEntry>,
@@ -310,6 +336,11 @@ pub enum Picker {
     },
     Processes {
         entries: Vec<ProcessInfo>,
+        table: TableState,
+    },
+    #[cfg(target_os = "linux")]
+    Apps {
+        entries: Vec<InstalledApp>,
         table: TableState,
     },
 }
@@ -385,6 +416,8 @@ pub struct App {
     pub(crate) tray_hidden: bool,
     files: Option<JoinHandle<FileResult>>,
     processes: Option<JoinHandle<Result<Vec<ProcessInfo>, Text>>>,
+    #[cfg(target_os = "linux")]
+    applications: Option<JoinHandle<Result<Vec<InstalledApp>, Text>>>,
     next_sample: Instant,
     metrics_unavailable: bool,
     pub(crate) themes: Vec<Theme>,
@@ -454,6 +487,8 @@ impl App {
             tray_hidden: false,
             files: None,
             processes: None,
+            #[cfg(target_os = "linux")]
+            applications: None,
             next_sample: Instant::now(),
             metrics_unavailable: false,
             themes,
@@ -705,11 +740,14 @@ impl App {
             Page::Split => self.settings.split_rules.len(),
             Page::Connections => self.connections.as_ref().map_or(0, Vec::len),
             Page::Logs => self.log_rows().len(),
-            Page::Settings => Setting::ALL.len(),
+            Page::Settings => Setting::visible().count(),
         }
     }
     pub fn set_page(&mut self, page: Page) {
         self.page = page;
+        // Local network detection is a Windows adapter read. Linux keeps
+        // private ranges direct without a catalog, so it has nothing to show.
+        #[cfg(windows)]
         if page == Page::Settings {
             self.local_networks = local_network::detect().ok();
         }
@@ -739,7 +777,11 @@ impl App {
             match picker {
                 Picker::Files { entries, table, .. } => move_selection(table, entries.len(), by),
                 Picker::Processes { entries, table } => move_selection(table, entries.len(), by),
+                #[cfg(target_os = "linux")]
+                Picker::Apps { entries, table } => move_selection(table, entries.len(), by),
                 Picker::Loading { .. } => {}
+                #[cfg(target_os = "linux")]
+                Picker::LoadingApps => {}
             }
         } else if self.dialog.is_none() {
             let len = self.page_len();
@@ -1062,8 +1104,20 @@ impl App {
                         vrt_core::compile_split_rules(settings.split_mode, &settings.split_rules);
                     if let Some(error) = compiled.error() {
                         return Err(match error {
-                            vrt_core::split::SplitError::Ancestry(_) => Text::ChildNote,
-                            vrt_core::split::SplitError::Path(_) => Text::InvalidPath,
+                            vrt_core::split::SplitError::Ancestry(_) => {
+                                if cfg!(target_os = "linux") {
+                                    Text::ChildNoteLinux
+                                } else {
+                                    Text::ChildNote
+                                }
+                            }
+                            vrt_core::split::SplitError::Path(_) => {
+                                if cfg!(target_os = "linux") {
+                                    Text::InvalidPathLinux
+                                } else {
+                                    Text::InvalidPath
+                                }
+                            }
                         });
                     }
                     vrt_network_windows::service::ensure_running()
@@ -1481,6 +1535,25 @@ impl App {
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(task) = finished(&mut self.applications) {
+            let result = task.await;
+            if matches!(&self.dialog, Some(Dialog::Picker(Picker::LoadingApps))) {
+                changed = true;
+                match result {
+                    Ok(Ok(entries)) => {
+                        self.dialog = Some(Dialog::Picker(Picker::Apps {
+                            table: initial_table(entries.len()),
+                            entries,
+                        }))
+                    }
+                    _ => {
+                        self.dialog = None;
+                        self.event(Level::Error, Text::ApplicationsFailed);
+                    }
+                }
+            }
+        }
         if changed {
             self.normalize_selection();
         }
@@ -1502,6 +1575,10 @@ impl App {
             task.abort();
         }
         if let Some(task) = self.processes.take() {
+            task.abort();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(task) = self.applications.take() {
             task.abort();
         }
         self.clear_observation();

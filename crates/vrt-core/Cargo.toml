@@ -19,3 +19,6 @@ tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 vrt-network-windows.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+serde_yaml_ng.workspace = true

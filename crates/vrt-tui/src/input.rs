@@ -1,5 +1,7 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
+#[cfg(target_os = "linux")]
+use vrt_core::linux::apps::{AppError, AppStatus};
 
 enum SubscriptionAction {
     Add(String),
@@ -117,6 +119,9 @@ impl App {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
+            (Page::Split, KeyCode::Char('a')) => self.open_applications(),
+            #[cfg(not(target_os = "linux"))]
             (Page::Split, KeyCode::Char('a')) => {
                 let home = std::env::var_os("USERPROFILE")
                     .map(PathBuf::from)
@@ -127,6 +132,11 @@ impl App {
                     self.event(Level::Error, Text::BrowseFailed);
                 }
             }
+            #[cfg(target_os = "linux")]
+            (Page::Split, KeyCode::Char('f')) => match home_directory() {
+                Some(home) => self.browse(home),
+                None => self.event(Level::Error, Text::BrowseFailed),
+            },
             (Page::Split, KeyCode::Char('i')) => self.rule(None, String::new()),
             (Page::Split, KeyCode::Char('p')) => self.open_processes(),
             (Page::Split, KeyCode::Enter | KeyCode::Char('e')) => {
@@ -146,7 +156,14 @@ impl App {
                     .and_then(|i| settings.split_rules.get_mut(i))
                 {
                     if rule.include_children && !rule.enabled {
-                        self.event(Level::Warn, Text::ChildNote);
+                        self.event(
+                            Level::Warn,
+                            if cfg!(target_os = "linux") {
+                                Text::ChildNoteLinux
+                            } else {
+                                Text::ChildNote
+                            },
+                        );
                     } else {
                         rule.enabled = !rule.enabled;
                         self.save(settings, Text::RuleSaved);
@@ -172,11 +189,7 @@ impl App {
                 self.tables[self.page.index()] = TableState::default();
             }
             (Page::Settings, KeyCode::Enter | KeyCode::Right | KeyCode::Left) => {
-                if let Some(setting) = self
-                    .selected_row()
-                    .and_then(|i| Setting::ALL.get(i))
-                    .copied()
-                {
+                if let Some(setting) = self.selected_row().and_then(|i| Setting::visible().nth(i)) {
                     self.change_setting(setting, code != KeyCode::Left, code == KeyCode::Enter);
                 }
             }
@@ -435,12 +448,46 @@ impl App {
                         && let Some(entry) = table.selected().and_then(|i| entries.get(i))
                     {
                         if let Some(path) = &entry.path {
-                            self.rule(None, path.clone());
+                            #[cfg(target_os = "linux")]
+                            let path = vrt_core::split::normalize_exe_path(path);
+                            #[cfg(not(target_os = "linux"))]
+                            let path = path.clone();
+                            self.rule(None, path);
                             return;
                         }
-                        self.event(Level::Warn, Text::NoProcessPath);
+                        self.event(
+                            Level::Warn,
+                            if cfg!(target_os = "linux") {
+                                Text::NoProcessPathLinux
+                            } else {
+                                Text::NoProcessPath
+                            },
+                        );
                     }
                     self.dialog = Some(Dialog::Picker(Picker::Processes { entries, table }));
+                }
+                #[cfg(target_os = "linux")]
+                Picker::Apps { entries, table } => {
+                    if key.code == KeyCode::Enter
+                        && let Some(app) = table.selected().and_then(|i| entries.get(i))
+                    {
+                        match (&app.executable, app.status) {
+                            (Some(path), AppStatus::Ready) => {
+                                self.rule(None, path.clone());
+                                return;
+                            }
+                            (_, AppStatus::NeedsRunning) => {
+                                self.event(Level::Warn, Text::AppNeedsRunning)
+                            }
+                            (_, AppStatus::Ambiguous) => {
+                                self.event(Level::Warn, Text::AppAmbiguous)
+                            }
+                            (None, AppStatus::Ready) => {
+                                self.event(Level::Warn, Text::ExecutableMissing)
+                            }
+                        }
+                    }
+                    self.dialog = Some(Dialog::Picker(Picker::Apps { entries, table }));
                 }
                 loading => self.dialog = Some(Dialog::Picker(loading)),
             },
@@ -882,9 +929,20 @@ impl App {
     }
     fn rule(&mut self, index: Option<usize>, input: String) {
         let selected = index.and_then(|i| self.settings.split_rules.get(i));
+        let mut path = selected.map_or(input, |rule| rule.path.clone());
+        // Show the executable the kernel will report, not the symlink or
+        // launcher the file picker happened to expose. An invalid path stays
+        // as typed so the dialog can explain the problem on save.
+        #[cfg(target_os = "linux")]
+        if selected.is_none()
+            && !path.trim().is_empty()
+            && let Ok(resolved) = vrt_core::linux::apps::resolve_rule_path(&path)
+        {
+            path = resolved;
+        }
         self.dialog = Some(Dialog::Rule {
             index,
-            path: selected.map_or(input, |rule| rule.path.clone()),
+            path,
             action: selected.map_or(RouteAction::Tunnel, |rule| rule.action),
             enabled: selected.is_none_or(|rule| rule.enabled),
             child: selected.is_some_and(|rule| rule.include_children),
@@ -901,8 +959,15 @@ impl App {
         child: bool,
     ) -> Result<(), Text> {
         let path = path.trim().trim_matches('"');
+        // Linux rules must name one kernel-visible executable. Reject launcher
+        // scripts and missing files here, before settings are saved, so the UI
+        // never accepts a path the backend cannot match.
+        #[cfg(target_os = "linux")]
+        let path = vrt_core::linux::apps::resolve_rule_path(path).map_err(app_error_text)?;
+        #[cfg(not(target_os = "linux"))]
+        let path = path.to_owned();
         let mut rule = SplitRule {
-            path: path.to_owned(),
+            path: path.clone(),
             action,
             enabled: true,
             include_children: false,
@@ -914,16 +979,28 @@ impl App {
             .rules
             .is_empty()
         {
-            return Err(Text::InvalidPath);
+            return Err(if cfg!(target_os = "linux") {
+                Text::InvalidPathLinux
+            } else {
+                Text::InvalidPath
+            });
         }
         if enabled && child {
-            return Err(Text::ChildNote);
+            return Err(if cfg!(target_os = "linux") {
+                Text::ChildNoteLinux
+            } else {
+                Text::ChildNote
+            });
         }
-        let normal = vrt_core::split::normalize_exe_path(path);
+        let normal = vrt_core::split::normalize_exe_path(&path);
         if self.settings.split_rules.iter().enumerate().any(|(i, r)| {
             Some(i) != index && vrt_core::split::normalize_exe_path(&r.path) == normal
         }) {
-            return Err(Text::DuplicateRule);
+            return Err(if cfg!(target_os = "linux") {
+                Text::DuplicateRuleLinux
+            } else {
+                Text::DuplicateRule
+            });
         }
         rule.enabled = enabled;
         rule.include_children = child;
@@ -963,6 +1040,34 @@ impl App {
             list.sort_by_cached_key(|p| (p.name.to_lowercase(), p.pid));
             Ok(list)
         }));
+    }
+    #[cfg(target_os = "linux")]
+    fn open_applications(&mut self) {
+        if self.applications.is_some() {
+            self.event(Level::Warn, Text::Busy);
+            return;
+        }
+        self.dialog = Some(Dialog::Picker(Picker::LoadingApps));
+        self.applications = Some(tokio::task::spawn_blocking(|| {
+            Ok(vrt_core::linux::apps::discover())
+        }));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn home_directory() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+}
+
+#[cfg(target_os = "linux")]
+fn app_error_text(error: AppError) -> Text {
+    match error {
+        AppError::Missing => Text::ExecutableMissing,
+        AppError::NotExecutable => Text::ExecutableNotRunnable,
+        AppError::Launcher => Text::ExecutableLauncher,
+        AppError::Unresolved => Text::ExecutableUnsupported,
     }
 }
 

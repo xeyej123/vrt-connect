@@ -10,6 +10,7 @@ use std::{
 
 use serde::Serialize;
 
+pub mod apps;
 pub mod process;
 pub mod tunnel;
 

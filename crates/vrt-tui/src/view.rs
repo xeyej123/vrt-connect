@@ -300,13 +300,12 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, tall: boo
     } else {
         app.page.keys()
     };
-    let mut keys = app.t(base).to_owned();
     // The notification-area tray exists only in the Windows session.
-    #[cfg(windows)]
-    {
-        keys.push_str("   ");
-        keys.push_str(app.t(Text::TrayKey));
-    }
+    let keys = if cfg!(windows) {
+        format!("{}   {}", app.t(base), app.t(Text::TrayKey))
+    } else {
+        app.t(base).to_owned()
+    };
     frame.render_widget(
         Paragraph::new(keys).style(Style::default().fg(c.accent)),
         line(area.y),
@@ -982,7 +981,11 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                 } else {
                     Text::Include
                 }),
-                t(Text::ChildNote)
+                t(if cfg!(target_os = "linux") {
+                    Text::SplitLinuxHint
+                } else {
+                    Text::ChildNote
+                })
             )));
             data.header = vec![t(Text::Application), t(Text::Route), t(Text::Enabled)];
             data.widths = vec![
@@ -990,7 +993,9 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                 C::Length(9),
                 C::Length(if compact { 10 } else { 16 }),
             ];
-            if !compact {
+            // Ancestry matching is not implemented on Linux, and the UI never
+            // sets the flag, so the column would only ever read "Disabled".
+            if !compact && cfg!(windows) {
                 data.header.push(t(Text::Children));
                 data.widths.push(C::Length(18));
             }
@@ -1015,7 +1020,7 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                     Cell::from(app::action_name(rule.action)).style(action_style),
                     Cell::from(enabled),
                 ];
-                if !compact {
+                if !compact && cfg!(windows) {
                     row.push(
                         Cell::from(if rule.include_children {
                             t(Text::Unsupported)
@@ -1110,38 +1115,42 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
             data.empty = Some(Text::NoLogs);
         }
         Page::Settings => {
-            match &app.local_networks {
-                None => data
-                    .heading
-                    .push(Line::from(format!(" {}", t(Text::LocalNetworksFailed)))),
-                Some(networks) if networks.is_empty() => data
-                    .heading
-                    .push(Line::from(format!(" {}", t(Text::NoLocalNetworks)))),
-                Some(networks) => {
-                    data.heading
-                        .push(Line::from(format!(" {}", t(Text::LocalNetworks))));
-                    for network in networks.iter().take(3) {
-                        data.heading.push(Line::from(format!(
-                            "   {:<9} {:<39} {:<20} {}",
-                            t(if network.wireless {
-                                Text::WiFi
-                            } else {
-                                Text::Ethernet
-                            }),
-                            visible(&network.interface),
-                            network.address,
-                            network.cidr()
-                        )));
-                    }
-                    if networks.len() > 3 {
+            // The adapter catalog belongs to the Windows Local Network Bypass
+            // setting. Linux routes private ranges directly and shows neither.
+            if cfg!(windows) {
+                match &app.local_networks {
+                    None => data
+                        .heading
+                        .push(Line::from(format!(" {}", t(Text::LocalNetworksFailed)))),
+                    Some(networks) if networks.is_empty() => data
+                        .heading
+                        .push(Line::from(format!(" {}", t(Text::NoLocalNetworks)))),
+                    Some(networks) => {
                         data.heading
-                            .push(Line::from(format!("   +{}", networks.len() - 3)));
+                            .push(Line::from(format!(" {}", t(Text::LocalNetworks))));
+                        for network in networks.iter().take(3) {
+                            data.heading.push(Line::from(format!(
+                                "   {:<9} {:<39} {:<20} {}",
+                                t(if network.wireless {
+                                    Text::WiFi
+                                } else {
+                                    Text::Ethernet
+                                }),
+                                visible(&network.interface),
+                                network.address,
+                                network.cidr()
+                            )));
+                        }
+                        if networks.len() > 3 {
+                            data.heading
+                                .push(Line::from(format!("   +{}", networks.len() - 3)));
+                        }
                     }
                 }
             }
             data.header = vec![t(Text::Settings), ""];
             data.widths = vec![C::Length(if compact { 18 } else { 24 }), C::Min(8)];
-            for setting in Setting::ALL {
+            for setting in Setting::visible() {
                 let value = if matches!(setting, Setting::Doh) {
                     "https://•••".into()
                 } else {
@@ -1152,21 +1161,22 @@ fn page_data(app: &App, area: Rect, c: Colors) -> Data {
                     Cell::from(value),
                 ]));
             }
-            if matches!(Setting::ALL.get(selected), Some(Setting::LocalBypass)) {
+            let selected = Setting::visible().nth(selected);
+            if matches!(selected, Some(Setting::LocalBypass)) {
                 data.details = Some(format!(" {}", t(Text::LocalBypassHint)));
-            } else if matches!(Setting::ALL.get(selected), Some(Setting::Theme)) {
+            } else if matches!(selected, Some(Setting::Theme)) {
                 data.details = Some(format!(" {}", t(Text::ThemeHint)));
-            } else if matches!(Setting::ALL.get(selected), Some(Setting::AutoSelect)) {
+            } else if matches!(selected, Some(Setting::AutoSelect)) {
                 data.details = Some(format!(" {}", t(Text::AutoSelectHint)));
-            } else if matches!(Setting::ALL.get(selected), Some(Setting::TrayClose)) {
+            } else if matches!(selected, Some(Setting::TrayClose)) {
                 data.details = Some(format!(" {}", t(Text::CloseToTrayHint)));
             } else if matches!(
-                Setting::ALL.get(selected),
+                selected,
                 Some(Setting::ProxyCheck | Setting::UdpCheck | Setting::CheckUrl)
             ) {
                 data.details = Some(format!(" · {}", t(Text::ProbeProxyStarted)));
             } else if matches!(
-                Setting::ALL.get(selected),
+                selected,
                 Some(Setting::CheckTimeout | Setting::CheckParallel)
             ) {
                 data.details = Some(format!(" {}", t(Text::ProbeRunning)));
@@ -1242,6 +1252,14 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
         ),
         Dialog::Rule { .. } => (Text::Rule, 12, 81),
         Dialog::ThemePicker(_) => (Text::Theme, 21, 64),
+        #[cfg(target_os = "linux")]
+        Dialog::Picker(Picker::LoadingApps) => {
+            (Text::Applications, area.height.saturating_sub(5), 95)
+        }
+        #[cfg(target_os = "linux")]
+        Dialog::Picker(Picker::Apps { .. }) => {
+            (Text::Applications, area.height.saturating_sub(5), 95)
+        }
         Dialog::Picker(Picker::Processes { .. } | Picker::Loading { path: None }) => {
             (Text::ProcessList, area.height.saturating_sub(5), 95)
         }
@@ -1340,7 +1358,12 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                 C::Min(0),
             ])
             .areas(body);
-            frame.render_widget(Paragraph::new(t(Text::Path)).style(c.label()), label);
+            let path_label = if cfg!(target_os = "linux") {
+                Text::ExecutablePath
+            } else {
+                Text::Path
+            };
+            frame.render_widget(Paragraph::new(t(path_label)).style(c.label()), label);
             input_field(frame, input, path, false, *field == 0, c);
             frame.render_widget(
                 Paragraph::new(format!(
@@ -1366,6 +1389,8 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             let message = error.map(&t).unwrap_or_else(|| {
                 if *child {
                     t(Text::ClearChildren)
+                } else if cfg!(target_os = "linux") {
+                    t(Text::SplitLinuxHint)
                 } else {
                     t(Text::ChildNote)
                 }
@@ -1459,6 +1484,10 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
             Picker::Loading { .. } => {
                 frame.render_widget(Paragraph::new(t(Text::Loading)).style(c.label()), body)
             }
+            #[cfg(target_os = "linux")]
+            Picker::LoadingApps => {
+                frame.render_widget(Paragraph::new(t(Text::Loading)).style(c.label()), body)
+            }
             Picker::Files {
                 path,
                 entries,
@@ -1471,7 +1500,12 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                 );
                 if entries.is_empty() {
                     frame.render_widget(
-                        Paragraph::new(t(Text::NoExecutables)).style(c.label()),
+                        Paragraph::new(t(if cfg!(target_os = "linux") {
+                            Text::NoExecutablesLinux
+                        } else {
+                            Text::NoExecutables
+                        }))
+                        .style(c.label()),
                         list,
                     );
                 } else {
@@ -1531,7 +1565,15 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                         frame,
                         body,
                         TableSpec {
-                            header: vec!["PID", t(Text::Application), t(Text::Path)],
+                            header: vec![
+                                "PID",
+                                t(Text::Application),
+                                t(if cfg!(target_os = "linux") {
+                                    Text::ExecutablePath
+                                } else {
+                                    Text::Path
+                                }),
+                            ],
                             widths: vec![C::Length(7), C::Percentage(27), C::Min(10)],
                             rows,
                             highlight: c.select(),
@@ -1542,6 +1584,61 @@ fn modal(frame: &mut Frame<'_>, area: Rect, app: &mut App, c: Colors, hits: &mut
                     table_hits(hits, body, table.offset(), entries.len(), true);
                 }
                 hint = t(Text::PickerKeys);
+            }
+            #[cfg(target_os = "linux")]
+            Picker::Apps { entries, table } => {
+                if entries.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(t(Text::NoApplications)).style(c.label()),
+                        body,
+                    );
+                } else {
+                    let rows = entries
+                        .iter()
+                        .map(|entry| {
+                            let source = match entry.source {
+                                vrt_core::linux::apps::AppSource::Apt => t(Text::SourceApt),
+                                vrt_core::linux::apps::AppSource::Flatpak => t(Text::SourceFlatpak),
+                                vrt_core::linux::apps::AppSource::Snap => t(Text::SourceSnap),
+                                vrt_core::linux::apps::AppSource::System => t(Text::SourceSystem),
+                                vrt_core::linux::apps::AppSource::User => t(Text::SourceUser),
+                            };
+                            let executable = match (&entry.executable, entry.status) {
+                                (_, vrt_core::linux::apps::AppStatus::NeedsRunning) => {
+                                    t(Text::AppNeedsRunningShort).to_owned()
+                                }
+                                (_, vrt_core::linux::apps::AppStatus::Ambiguous) => {
+                                    t(Text::AppAmbiguousShort).to_owned()
+                                }
+                                (Some(path), _) => visible(path),
+                                (None, _) => t(Text::Na).to_owned(),
+                            };
+                            Row::new(vec![
+                                Cell::from(visible(&entry.name)),
+                                Cell::from(source).style(c.label()),
+                                Cell::from(executable),
+                            ])
+                        })
+                        .collect();
+                    render_table(
+                        frame,
+                        body,
+                        TableSpec {
+                            header: vec![
+                                t(Text::Application),
+                                t(Text::Source),
+                                t(Text::Executable),
+                            ],
+                            widths: vec![C::Percentage(28), C::Length(9), C::Min(12)],
+                            rows,
+                            highlight: c.select(),
+                        },
+                        c,
+                        table,
+                    );
+                    table_hits(hits, body, table.offset(), entries.len(), true);
+                }
+                hint = t(Text::AppPickerKeys);
             }
         },
     }

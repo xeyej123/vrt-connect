@@ -499,8 +499,7 @@ mod tests {
         assert_eq!(restarted.flag_style, FlagStyle::Iso);
 
         app.set_page(Page::Settings);
-        let index = Setting::ALL
-            .iter()
+        let index = Setting::visible()
             .position(|setting| matches!(setting, Setting::Flags))
             .unwrap();
         app.tables[Page::Settings.index()].select(Some(index));

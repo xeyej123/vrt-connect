@@ -3,6 +3,8 @@ mod flags;
 mod i18n;
 #[cfg(any(test, feature = "terminal-preview"))]
 pub mod preview;
+#[cfg(all(unix, not(windows)))]
+mod sixel;
 mod terminal;
 mod tray;
 mod view;
@@ -76,7 +78,9 @@ async fn run_screen(
         Ok(()) => {
             #[cfg(windows)]
             let cell = vrt_network_windows::console::sixel_cell_size();
-            #[cfg(not(windows))]
+            #[cfg(all(unix, not(windows)))]
+            let cell = sixel::cell_size();
+            #[cfg(not(any(unix, windows)))]
             let cell = None;
             app.image_flags = cell.is_some();
             let mut pictures = flags::Pictures::default();
@@ -258,10 +262,15 @@ fn mouse(
                     }
                 }
                 Some(Target::DialogRow(row)) => {
-                    if let Some(Dialog::Picker(
-                        Picker::Files { table, .. } | Picker::Processes { table, .. },
-                    )) = &mut app.dialog
-                    {
+                    let table = match &mut app.dialog {
+                        Some(Dialog::Picker(
+                            Picker::Files { table, .. } | Picker::Processes { table, .. },
+                        )) => Some(table),
+                        #[cfg(target_os = "linux")]
+                        Some(Dialog::Picker(Picker::Apps { table, .. })) => Some(table),
+                        _ => None,
+                    };
+                    if let Some(table) = table {
                         table.select(Some(row));
                         if double {
                             app.key(key(KeyCode::Enter));
@@ -293,6 +302,8 @@ mod tests {
         app::{Confirm, InputKind, Page, Setting},
         i18n::Text,
     };
+    #[cfg(target_os = "linux")]
+    use ratatui::widgets::TableState;
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use std::{
         path::PathBuf,
@@ -399,6 +410,99 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_split_screen_uses_linux_terms_and_an_application_catalog() {
+        use vrt_core::linux::apps::{AppSource, AppStatus, InstalledApp};
+
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        app.settings.language = Language::Ru;
+        app.set_page(Page::Split);
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("Приложения"), "{screen}");
+        assert!(screen.contains("Путь"), "{screen}");
+        assert!(!screen.contains("EXE"), "{screen}");
+        assert!(!screen.contains("C:\\"), "{screen}");
+
+        app.dialog = Some(Dialog::Picker(Picker::Apps {
+            entries: vec![InstalledApp {
+                name: "Firefox".into(),
+                source: AppSource::Snap,
+                executable: Some("/snap/firefox/current/usr/lib/firefox/firefox".into()),
+                location: None,
+                status: AppStatus::Ready,
+            }],
+            table: TableState::default().with_selected(Some(0)),
+        }));
+        let (screen, _) = draw_text(&mut app, 118, 30);
+        assert!(screen.contains("Установленные приложения"), "{screen}");
+        assert!(
+            screen.contains("Firefox") && screen.contains("Snap"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("/snap/firefox/current/usr/lib/firefox/firefox"),
+            "{screen}"
+        );
+
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Rule {
+                ref path,
+                ..
+            }) if path == "/snap/firefox/current/usr/lib/firefox/firefox"
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_rule_dialog_rejects_relative_and_launcher_paths() {
+        let scratch = Scratch::create();
+        let (mut app, storage) = fixture(&scratch);
+        app.set_page(Page::Split);
+        app.dialog = Some(Dialog::Rule {
+            index: None,
+            path: "firefox".into(),
+            action: vrt_config::RouteAction::Tunnel,
+            enabled: true,
+            child: false,
+            field: 0,
+            error: None,
+        });
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Rule {
+                error: Some(Text::ExecutableMissing),
+                ..
+            })
+        ));
+        assert!(storage.load_settings().unwrap().split_rules.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_settings_hide_the_windows_tray_rows() {
+        let scratch = Scratch::create();
+        let (mut app, _) = fixture(&scratch);
+        app.set_page(Page::Settings);
+        let (screen, _) = draw_text(&mut app, 118, 44);
+        assert!(!screen.contains("System tray"), "{screen}");
+        assert!(!screen.contains("Minimize to tray"), "{screen}");
+        assert!(!screen.contains("Close to tray"), "{screen}");
+        // Linux keeps private ranges direct unconditionally, so the Windows
+        // bypass setting and its adapter catalog have no meaning here.
+        assert!(!screen.contains("Bypass Local Network"), "{screen}");
+        assert!(
+            !screen.contains("Could not read network interfaces"),
+            "{screen}"
+        );
+        assert!(screen.contains("Theme"), "{screen}");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn local_bypass_toggle_persists_and_lists_detected_networks() {
         let scratch = Scratch::create();
@@ -420,8 +524,7 @@ mod tests {
                 dns_servers: Vec::new(),
             },
         ]));
-        let row = Setting::ALL
-            .iter()
+        let row = Setting::visible()
             .position(|setting| matches!(setting, Setting::LocalBypass))
             .unwrap();
         app.tables[Page::Settings.index()].select(Some(row));
@@ -552,17 +655,11 @@ mod tests {
         app.set_page(Page::Profiles);
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         app.set_page(Page::Settings);
-        app.tables[Page::Settings.index()].select(
-            Setting::ALL
-                .iter()
-                .position(|setting| matches!(setting, Setting::Theme)),
-        );
+        app.tables[Page::Settings.index()]
+            .select(Setting::visible().position(|setting| matches!(setting, Setting::Theme)));
         app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
-        app.tables[Page::Settings.index()].select(
-            Setting::ALL
-                .iter()
-                .position(|setting| matches!(setting, Setting::Language)),
-        );
+        app.tables[Page::Settings.index()]
+            .select(Setting::visible().position(|setting| matches!(setting, Setting::Language)));
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let result = storage.load_settings().unwrap();
         assert_eq!(
@@ -592,8 +689,7 @@ mod tests {
         let scratch = Scratch::create();
         let (mut app, storage) = fixture(&scratch);
         app.set_page(Page::Settings);
-        let row = Setting::ALL
-            .iter()
+        let row = Setting::visible()
             .position(|setting| matches!(setting, Setting::Theme))
             .unwrap();
         app.tables[Page::Settings.index()].select(Some(row));
@@ -820,9 +916,8 @@ mod tests {
         // Settings: toggles and validated edits.
         app.set_page(Page::Settings);
         let row = |setting: Setting| {
-            Setting::ALL
-                .iter()
-                .position(|value| *value == setting)
+            Setting::visible()
+                .position(|value| value == setting)
                 .unwrap()
         };
         app.tables[Page::Settings.index()].select(Some(row(Setting::ProxyCheck)));
@@ -831,9 +926,12 @@ mod tests {
         key(&mut app, KeyCode::Enter);
         assert!(storage.load_settings().unwrap().proxy_latency_check);
 
-        app.tables[Page::Settings.index()].select(Some(row(Setting::TrayMinimize)));
-        key(&mut app, KeyCode::Enter);
-        assert!(!storage.load_settings().unwrap().tray_minimize_to_tray);
+        #[cfg(windows)]
+        {
+            app.tables[Page::Settings.index()].select(Some(row(Setting::TrayMinimize)));
+            key(&mut app, KeyCode::Enter);
+            assert!(!storage.load_settings().unwrap().tray_minimize_to_tray);
+        }
 
         app.tables[Page::Settings.index()].select(Some(row(Setting::CheckTimeout)));
         key(&mut app, KeyCode::Enter);
