@@ -25,6 +25,16 @@ def recvline(proc):
     assert line, f"process exited with {proc.poll()}"
     return json.loads(line)
 
+
+def recv_exact(sock, size):
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
 class EchoSocks(socketserver.StreamRequestHandler):
     def handle(self):
         version, count = self.rfile.read(2)
@@ -105,7 +115,7 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                         assert "dummy0" in cmd("ip", family, "route", "get", addr, "mark", "0x565254")
                         with socket.create_connection((addr, 18443), timeout=3) as sock:
                             sock.sendall(b"hello-tun")
-                            assert sock.recv(9) == b"hello-tun"
+                            assert recv_exact(sock, 9) == b"hello-tun"
                         af = socket.AF_INET if family == "-4" else socket.AF_INET6
                         with socket.socket(af, socket.SOCK_DGRAM) as sock:
                             sock.settimeout(3)
@@ -135,8 +145,10 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                         print("MTU 1420 from settings applied to vrtvpn0")
                         with socket.create_connection(("10.20.30.21", 18500), timeout=3) as lan:
                             lan.sendall(b"GET / HTTP/1.0\r\nHost: lan\r\n\r\n")
-                            reply = lan.recv(4096)
-                            assert b"DIRECT" in reply, reply[:120]
+                            reply = http.client.HTTPResponse(lan)
+                            reply.begin()
+                            body = reply.read()
+                            assert b"DIRECT" in body, body[:120]
                         print("private destination stayed direct (LAN reachable)")
                         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stub:
                             query = bytes.fromhex("123401000001000000000000076578616d706c6503636f6d0000010001")

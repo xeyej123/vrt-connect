@@ -1,7 +1,8 @@
 # VRT Connect — Linux source map
 
 Verified on Ubuntu 26.10 (kernel 7.3, glibc 2.44) at branch `linux/ubuntu`,
-based on `main` @ `97b9368` (`v0.1.0-alpha.9`). Ubuntu 24.04 LTS is the
+based on `main` @ `97b9368` (`v0.1.0-alpha.9`) and released as
+`v0.1.0-alpha.9.2-linux`. Ubuntu 24.04 LTS is the
 regression target; see `UBUNTU_26_10_COMPATIBILITY.md`.
 
 The Linux Edition was never merged into `main`. It lives on the
@@ -26,7 +27,9 @@ product.
 | Firewall | `crates/vrt-core/src/linux/tunnel.rs` (`guard_script`, `recover`) | nftables table `inet vrt_vpn`, DNS redirect | Restored |
 | DNS | `crates/vrt-core/src/linux/tunnel.rs` (`config`), `linux.rs` | DoH through the tunnel, port-53 redirect | Restored (partial DoH verification) |
 | Process discovery | `crates/vrt-core/src/linux/process.rs` | `/proc` scan for the application picker | **New**, verified on a live JRE |
-| Split tunneling | `crates/vrt-core/src/split.rs`, `config_gen.rs` | DIRECT / TUNNEL / BLOCK compilation | Extended, verified with real sockets |
+| Application catalog | `crates/vrt-core/src/linux/apps.rs` | APT/XDG, Flatpak and Snap entries; symlink and wrapper resolution; Flatpak host-path mapping | **New**, unit fixtures and live Firefox/Sober |
+| Split tunneling | `crates/vrt-core/src/split.rs`, `config_gen.rs` | DIRECT / TUNNEL / BLOCK compilation, Snap revision folding | Extended, verified with real sockets |
+| Country flags | `crates/vrt-tui/src/{flags,sixel}.rs`, `assets/country-flags.bin` | Sixel atlas and Linux capability probe | Shared renderer, POSIX probe **new**, PTY-verified |
 | Service unit | `packaging/linux/vrt-tunnel.service` | systemd `Type=notify` unit with watchdog and restart | Restored, hardened, verified |
 | Service account | `packaging/linux/vrt-tunnel.sysusers` | `vrtvpn` system group | Restored |
 | Installer logic | `packaging/linux/service-setup` | Group setup, enable/start/upgrade/remove | Restored, fixed |
@@ -34,12 +37,18 @@ product.
 | Debian package builder | `scripts/linux/package-debian.sh` | Builds a `.deb` without root/debhelper | **New** |
 | Desktop entry | `packaging/linux/vrt-connect.desktop` | Application menu launcher | Restored, fixed |
 | Icon | `packaging/linux/vrt-connect.png` | 256×256 launcher icon | Restored |
-| RPM spec | `packaging/linux/vrt-connect-linux.spec` | Fedora/openSUSE packaging | Restored, **out of date** |
+| RPM spec | `packaging/linux/vrt-connect-linux.spec` | Fedora/RHEL/openSUSE packaging | Updated, built 2026-12-14 |
+| RPM builder | `scripts/linux/package-rpm.sh` | Rootless `.rpm` build from the DEB payload | **New** |
+| Arch builder | `scripts/linux/package-arch.sh` | Rootless `.pkg.tar.zst` build with `.PKGINFO`/`.MTREE` | **New** |
+| AppImage builder | `scripts/linux/package-appimage.sh` | Type-2 AppImage with client and cores | **New** |
+| Portable builder | `scripts/linux/package-portable.sh` | `tar.gz` with client and cores plus a bare binary | **New** |
 | Arch hooks | `packaging/linux/vrt-connect.install` | pacman install hooks | Restored |
 | TUN tests | `scripts/linux/test-tun.sh`, `scripts/linux/test-tun.py` | Namespace integration test | Restored, extended (MTU, LAN) |
 | Split tests | `scripts/linux/test-split.sh`, `scripts/linux/test-split.py` | Real per-process traffic, Java, DNS egress, timings | **New** |
 | Direct peer fixture | `scripts/linux/peer.py` | Deterministic `DIRECT` HTTP fixture for both suites | **New** |
-| Unit/integration tests | `crates/**/src/**/tests`, `crates/vrt-core/tests` | Rust test suites | Extended |
+| Unit/integration tests | `crates/**/src/**/tests`, `crates/vrt-core/tests` | Rust test suites | Extended (250 passed) |
+| Split guide | `docs/LINUX_SPLIT_TUNNELING.md` | Picker behaviour, app sources, real-socket results | **New** |
+| Release notes | `docs/RELEASE-NOTES-0.1.0-alpha.9.2.md` | Linux Edition release description | **New** |
 | CI | `.github/workflows/linux.yml`, `.github/workflows/windows.yml` | Build, lint, test, package | **New** |
 
 ## Git history findings

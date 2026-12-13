@@ -50,7 +50,10 @@ Common causes and the daemon's own error lines:
 ## `[WARN] IPv6`
 
 No global IPv6 address on the uplink. IPv6 inside the tunnel is inert; either
-enable IPv6 on the network or turn it off in Settings. This does not break IPv4.
+enable IPv6 on the network or turn it off in Settings. Turning IPv6 off means
+the daemon installs no IPv6 route or policy rule while the guard still drops
+unmarked IPv6, so IPv6 is unavailable for the duration of the session and
+nothing leaks around the IPv4 tunnel. This does not break IPv4.
 
 ## Connection fails immediately in TUN mode
 
@@ -65,20 +68,78 @@ enable IPv6 on the network or turn it off in Settings. This does not break IPv4.
   see the journal. Typical reasons: insecure TLS profile, invalid application
   rule, interface/route conflict.
 
-## Application picker is empty or says `Could not enumerate processes`
+## The application list is empty or a launcher says “start the app”
 
-Fixed in this port: the picker reads `/proc` directly. If it still fails,
+`A` shows installed desktop applications from APT, Flatpak and Snap. `F`
+browses executable files and `P` lists live processes. If a row says the
+executable is hidden, the launcher uses a shared interpreter, command
+substitution or an application-specific runtime path that cannot be derived
+statically; start the application and pick its row under `P`. A Flatpak entry
+whose sandbox path is shared by two applications is marked ambiguous for the
+same reason.
+
+If the process list itself is empty or says `Could not enumerate processes`,
 `vrt apps --json` shows the raw table. A single unreadable process is skipped,
 not fatal. Other users' processes appear with `"path": null` because the kernel
-hides their executable; run the client as that user, or type the path manually.
+hides their executable; run the client as that user, or enter the path
+manually with `I`.
+
+## Snap or Flatpak rule does not match
+
+The catalog reports the path the kernel exposes, not the host deployment path:
+
+- Snap: `/snap/<name>/current/<binary>`. `/snap/bin/<app>` and a symlink to it
+  are resolved to that path, never to `/usr/lib/snapd/snapd`. The compiler
+  matches any numeric revision (`current` → `[0-9]+`), so a snap refresh keeps
+  the rule valid.
+- Flatpak: `/app/bin/<command>` (or another `/app/...` path). A file chosen
+  inside `/var/lib/flatpak/app/<id>/…/files` is mapped to `/app/...`; its host
+  deployment-hash path would never appear in `/proc/<pid>/exe`.
+
+If the application is running, `P` shows the real `/proc/<pid>/exe` path. For
+Flatpak, the cgroup can also contain `bwrap` and helper processes; pick the
+`/app/...` row, not a helper.
+
+## Country flags show ISO codes instead of artwork
+
+VRT probes the terminal for Sixel and for a text-cell pixel size. A terminal
+that does not answer both queries keeps the ISO fallback; this is expected in
+Kitty, GNOME Console and many others. `VRT_SIXEL=0` disables the probe and
+`VRT_SIXEL=1` forces image output for a terminal that supports Sixel but omits
+the capability reply. A forced probe on a terminal without Sixel will print
+escape sequences instead of flags.
+
+## Bypass Local Network is missing from Settings
+
+That setting is Windows-only. Linux always keeps private ranges on a DIRECT
+exception and has no Windows adapter catalog, so the row is not shown and
+`local_network` detection is not attempted. If a LAN host is unreachable, check
+for a BLOCK rule for that application instead.
+
+## The application starts but its traffic does not follow the rule
+
+The catalog matches one executable. A launcher that starts a shared interpreter
+(`python3`, `java -jar`, a generic shell script) cannot be reduced to one
+application; that is why it shows **Start app → P**. Start the application and
+pick the actual `/proc/<pid>/exe` path under `P`. If the launcher spawns a
+different binary than its desktop entry declares, the rule for the declared
+binary will not match; use the live process instead.
 
 ## Minecraft / TLauncher does not follow its rule
 
 Both launchers run a `java` binary, so the rule must name the exact JRE:
 
-1. Open Split tunneling → `P` (processes), type `java`.
-2. Pick the entry whose path points at the launcher's JRE, not `/usr/bin/java`.
+1. Start the launcher and open Split tunneling → `P` (processes).
+2. Scroll to the `java` entry whose full path points at the launcher's JRE,
+   not `/usr/bin/java`.
 3. Choose TUNNEL or BLOCK.
+
+The process picker is a list, not a search box: entries are sorted by process
+name and show the full executable path. The rule label and the detail line show
+the path after saving.
+
+The `A` picker deliberately does not add a rule for a wrapper that starts a
+shared interpreter; a rule there would match every program using the same JRE.
 
 Rules are matched against the resolved `/proc/<pid>/exe`, and `/usr/bin/java`
 is canonicalised, so either the symlink or the target works. Historical

@@ -1,7 +1,8 @@
 # VRT Connect — Ubuntu 26.10 compatibility
 
 Ubuntu 26.10 (Stonking Stingray) is the primary target. Verified on 2026-12-13
-on both the developer's host and a clean 26.10 VM.
+on both the developer's host and a clean 26.10 VM, and re-audited on the host
+on 2026-12-14 for the 0.1.0-alpha.9.2 Linux Edition.
 
 ## Environments
 
@@ -45,8 +46,10 @@ Rust 1.100 (edition 2024). sing-box 1.14.6, Xray 26.11.9.
 | Xray proxy session (LocalSocks) | PASS — core `xray`, ports 2080/2081, clean exit |
 | Xray TUN / scoped routes | NOT IMPLEMENTED, rejected before any socket work (unit-tested) |
 | Upgrade `0.1.0~alpha.9` → `0.1.0~alpha.9.1`, config preserved | PASS |
+| Upgrade `0.1.0~alpha.9.1` → `0.1.0~alpha.9.2`, config preserved | PASS — config and subscriptions byte-identical |
 | Remove / purge / reinstall, user data preserved | PASS |
 | TUI (Wayland host, pty): first frame, navigation, process picker | PASS |
+| TUN/split namespace suites re-run on the host, 2026-12-14 (alpha.9.2) | PASS — Phase 4 in `LINUX_TEST_REPORT.md` |
 
 Measured on the 26.10 VM unless noted:
 

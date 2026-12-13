@@ -8,8 +8,17 @@ if [ "$#" -ne 2 ]; then
 fi
 test_script=$(dirname "$(realpath "$0")")/test-split.py
 peer_script=$(dirname "$(realpath "$0")")/peer.py
-export peer_script
-exec unshare -Urnm sh -eu -c '
+# The namespace may not be able to traverse a private home directory. Stage the
+# scripts and cores in /tmp (world-traversable) before entering it.
+stage=$(mktemp -d "${TMPDIR:-/tmp}/vrt-split-test.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+chmod 755 "$stage"
+install -m644 "$test_script" "$stage/test-split.py"
+install -m644 "$peer_script" "$stage/peer.py"
+install -m755 "$1" "$stage/vrt"
+install -m755 "$2" "$stage/sing-box"
+export peer_script="$stage/peer.py"
+unshare -Urnm sh -eu -c '
     mount -t tmpfs tmpfs /run
     mkdir /run/vrt-tunnel
     ip link set lo up
@@ -43,4 +52,4 @@ exec unshare -Urnm sh -eu -c '
     ip addr add 192.0.2.22/30 dev vrt-fixture
     ip link set vrt-fixture up
     python3 "$@"
-' vrt-split-test "$test_script" "$1" "$2"
+' vrt-split-test "$stage/test-split.py" "$stage/vrt" "$stage/sing-box"

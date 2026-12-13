@@ -15,10 +15,25 @@ but the released binary is built against 2.39 and prints a loader warning on
 
 See `docs/UBUNTU_26_10_COMPATIBILITY.md` for the 26.10-specific results.
 
+## Release formats
+
+| Format | Target | Notes |
+| --- | --- | --- |
+| `.deb` | Debian, Ubuntu, Pop!_OS | Fully installed and tested on Ubuntu 26.10 (primary) and 24.04 LTS. |
+| `.rpm` | Fedora, RHEL, openSUSE | Same payload and systemd unit; built and inspected, not installed on a Fedora host in this audit. |
+| `.pkg.tar.zst` | Arch Linux | Same payload; built as an Arch package and inspected, not installed on an Arch host. |
+| AppImage | Any glibc ≥ 2.39 system | Self-contained client and cores; TUN still needs the system service from a DEB/RPM install. Ubuntu 24.04+ may need `libfuse2t64`, or run it with `--appimage-extract-and-run`. |
+| Portable `.tar.gz` | Any glibc ≥ 2.39 system | Client and cores in one directory; run from that directory. |
+| Flatpak | — | Not provided. A Flatpak cannot install the privileged systemd unit and `/dev/net/tun` service this product needs; shipping a sandbox-only client would be a different product. |
+| Snap | — | Not provided. The daemon needs root, nftables and `/dev/net/tun`, and building a strictly confined snap with the `tun`/`network-control` interfaces requires a store review and tooling not available for this release. |
+
+The DEB is the supported installation path for TUN on Debian/Ubuntu. The RPM
+and Arch packages use the same files and maintainer scripts.
+
 ## From a Debian package
 
 ```sh
-sudo apt install ./vrt-connect_0.1.0~alpha.9_amd64.deb
+sudo apt install ./vrt-connect_0.1.0~alpha.9.2_amd64.deb
 ```
 
 The package:
@@ -59,6 +74,25 @@ vrt run 1 --tun
 ```
 
 Disconnect with the TUI or `Ctrl+C` in the CLI and wait for the confirmation.
+Linux TUN routes the whole system and refuses to start while another TUN,
+WireGuard, XFRM or VTI interface is up; disconnect other VPN clients first.
+
+## Linux interface
+
+The TUI is the same Ratatui client as on Windows, with Linux-specific views:
+
+- `A` opens installed applications (APT/XDG, Flatpak, Snap), `F` the executable
+  file browser, `I` a manual path and `P` the live process list. See
+  [Linux split tunneling](LINUX_SPLIT_TUNNELING.md).
+- The Settings screen only shows features that exist on Linux. The Windows
+  notification-area settings and **Bypass Local Network** are hidden. Linux
+  always keeps private/LAN destinations direct, and the kill switch is not
+  implemented.
+- Country flags use Sixel when the terminal answers the DA1 and `CSI 16 t`
+  queries; otherwise the ISO code is shown. `VRT_SIXEL=0` disables the probe
+  and `VRT_SIXEL=1` forces it.
+- The client runs unprivileged. TUN requests go through the Unix socket of
+  `vrt-tunnel.service`; the socket is `0660 root:vrtvpn`.
 
 ## Upgrading
 
@@ -75,9 +109,29 @@ package:
 - `~/.cache/vrtconnect` — cache
 
 The service state chosen by the administrator is preserved on upgrade. Verified
-in a VM: `0.1.0~alpha.9` → `0.1.0~alpha.9.1` kept the configuration byte for
-byte and left the unit enabled and active. `systemd` restarts a crashed daemon
-(`Restart=on-failure`, 2 s) after `ExecStopPost` restores the network.
+on Ubuntu 26.10: `0.1.0~alpha.9` → `0.1.0~alpha.9.1` and
+`0.1.0~alpha.9.1` → `0.1.0~alpha.9.2` kept `config.json` and both subscription
+files byte-identical. An active daemon is restarted by the upgrade so it runs
+the new binary; a service the administrator stopped or disabled stays that
+way. `systemd` restarts a crashed daemon (`Restart=on-failure`, 2 s) after
+`ExecStopPost` restores the network.
+
+## AppImage and portable archive
+
+```sh
+chmod +x VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage
+./VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage
+
+tar -xzf vrt-connect-linux-0.1.0-alpha.9.2-x86_64.tar.gz
+cd vrt-connect-linux-0.1.0-alpha.9.2-x86_64
+./vrt
+```
+
+Both contain the client and both cores and work without root in local proxy
+mode. Run the portable client from its own directory so `./cores` is found.
+Neither format installs `vrt-tunnel.service`; TUN requires the DEB, RPM or Arch
+package. If the AppImage cannot mount (no FUSE), use
+`--appimage-extract-and-run`.
 
 ## Removing
 
@@ -114,7 +168,17 @@ package is the supported path for TUN.
 
 ## Requirements on the target
 
+- glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+; Ubuntu 26.10 is primary)
 - systemd, nftables (`nft`), iproute2 (`ip`)
 - `/dev/net/tun` (`sudo modprobe tun` if missing)
-- IPv4 connectivity; IPv6 is optional and can be disabled in Settings
+- IPv4 connectivity. IPv6 is optional; disabling it in Settings installs no
+  IPv6 route and the guard drops unmarked IPv6, so nothing leaks around the
+  IPv4 tunnel
 - the `vrtvpn` group and membership for the desktop user
+- a UTF-8 terminal; Sixel is optional and the ISO fallback needs no graphics
+  support
+
+The cores shipped in the packages are the unmodified official binaries:
+sing-box 1.14.6 and Xray-core 26.11.9. The archives were checked against the
+publishers' SHA-256 values and the extracted files match the packaged ones; the
+active core can be re-checked with `sing-box version` and `xray version`.

@@ -51,3 +51,7 @@ Desktop.ini
 
 # Rust scratch files
 **/*.rs.bk
+
+# Python bytecode
+__pycache__/
+*.py[cod]

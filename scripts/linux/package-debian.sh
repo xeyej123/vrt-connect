@@ -96,6 +96,12 @@ install -Dm644 "$root/packaging/linux/vrt-connect.png" \
     "$stage/usr/share/icons/hicolor/256x256/apps/vrt-connect.png"
 install -Dm644 "$root/README.md" "$stage/usr/share/doc/vrt-connect/README.md"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/doc/vrt-connect/LICENSE"
+install -Dm644 "$root/THIRD-PARTY-NOTICES.md" \
+    "$stage/usr/share/doc/vrt-connect/THIRD-PARTY-NOTICES.md"
+for doc in LINUX_INSTALLATION.md LINUX_SPLIT_TUNNELING.md LINUX_ARCHITECTURE.md \
+    LINUX_TROUBLESHOOTING.md LINUX_TEST_REPORT.md UBUNTU_26_10_COMPATIBILITY.md; do
+    install -Dm644 "$root/docs/$doc" "$stage/usr/share/doc/vrt-connect/$doc"
+done
 mkdir -p "$stage/usr/share/doc/vrt-connect/third-party"
 for license in "$root"/licenses/third-party/*LICENSE*; do
     [ -f "$license" ] && install -Dm644 "$license" \

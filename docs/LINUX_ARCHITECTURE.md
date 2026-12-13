@@ -41,7 +41,10 @@ The unit restricts the daemon to `CAP_NET_ADMIN`, `NoNewPrivileges`,
 `/dev/net/tun` (plus `/dev/null`, `/dev/urandom`). It never receives a full
 root capability set and cannot write to user homes. `Restart=on-failure`
 brings the daemon back after a crash (with a 60 s / 5 start limit), while
-`ExecStopPost=vrt tun-recover` restores the network before every restart.
+`ExecStopPost=vrt tun-recover` restores the network before every restart. A
+package upgrade reloads systemd and restarts an active daemon so the new
+binary is used; a service the administrator stopped or disabled stays that
+way.
 
 ## IPC protocol
 
@@ -66,14 +69,22 @@ tunnel at a time; a second connect is rejected rather than racing.
    destination port 53 is redirected to the core's local DNS listener. No
    foreign table is read, flushed or replaced. Private ranges keep the
    generator's DIRECT exception, so LAN and other local networks stay reachable
-   by default (the Windows Edition behaves the same way with Local Network
-   Bypass off).
+   by default. The Windows-only **Bypass Local Network** setting is not shown
+   on Linux: the behavior it controls is always on, and Linux has no adapter
+   catalog to disable it.
 3. sing-box is started with the generated config on stdin
    (`sing-box run -c stdin`), `auto_route: false`, `strict_route: false`,
-   `stack: gvisor`, interface `vrtvpn0`, and `default_mark 0x565254`.
-4. Default routes for IPv4/IPv6 are added to table `42199`; policy rules with
-   preference 109 send unmarked traffic there. `check_routes` proves the kernel
-   selects the TUN for a probe address before `Ready` is sent.
+   `stack: gvisor`, interface `vrtvpn0`, and `default_mark 0x565254`. The
+   daemon uses the configured engine path when it exists and otherwise picks
+   the highest packaged version under
+   `/usr/lib/vrt-connect/cores/sing-box/`, so a core upgrade does not require
+   editing the unit.
+4. Default routes for IPv4 and, when IPv6 is enabled, IPv6 are added to table
+   `42199`; policy rules with preference 109 send unmarked traffic there.
+   `check_routes` proves the kernel selects the TUN for a probe address before
+   `Ready` is sent. With IPv6 disabled the daemon installs no IPv6 route or
+   policy rule; the guard still drops unmarked IPv6 output, so it cannot leak
+   around an IPv4-only tunnel.
 5. A `select!` loop waits for the client to send `1` (disconnect), checks the
    core every 2 s, and re-checks the routes. Any failure tears down the core and
    restores the network.
@@ -127,10 +138,55 @@ sing-box `route.rules` with `process_path_regex` on `tun-in`.
   `/proc/<pid>/fd` scan, so this works for TCP and UDP through the TUN without
   any VRT-side packet inspection.
 
+### Native application picker
+
+`A` on the Split page opens the installed-application catalog
+(`crates/vrt-core/src/linux/apps.rs`) instead of the Windows file browser.
+It reads desktop entries from `XDG_DATA_DIRS`, the user data directory, the
+Flatpak export directories and `/var/lib/snapd/desktop/applications`. `F`
+still opens the filesystem picker (mode-bit executables only) and `P` lists
+live `/proc` processes.
+
+The catalog resolves the actual `Exec=` target rather than treating the
+desktop entry as the executable:
+
+- symlinks are canonicalised to the target the kernel reports;
+- `/usr/bin/env`, argument prefixes and simple `#!/bin/sh` wrappers that
+  `exec` an application binary are followed;
+- APT-provided desktop entries are the ordinary system entries; CLI-only
+  programs remain selectable through Files or Processes;
+- Flatpak entries use the deployment metadata (`command=`) and report the
+  sandbox path (`/app/bin/<command>`) that the host sees in
+  `/proc/<pid>/exe`. A file selected inside `/var/lib/flatpak/app/<id>/…/files`
+  is mapped back to the same `/app/...` path instead of a deployment-hash path
+  that would never match;
+- Snap entries use `meta/snap.yaml`, expand `$SNAP`, and follow launcher
+  scripts. Revisions are stored as `/snap/<name>/current/...`; the compiler
+  emits `[0-9]+` in place of the revision so a snap refresh keeps the rule
+  valid. The `/snap/bin/<app>` launcher (including a symlink to it picked in
+  Files) is recognised before `canonicalize()` would follow it to
+  `/usr/lib/snapd/snapd`; `<snap>.<app>` names select the declared app rather
+  than silently falling back to the snap's default app.
+
+A running Flatpak or Snap process is identified by its cgroup
+(`app-flatpak-<id>-*.scope`, `snap.<instance>.*.scope`). The cgroup scope can
+also contain `bwrap`, `xdg-dbus-proxy` and other helpers, so a live process is
+used as evidence only when it matches the declared command exactly, or when the
+launcher itself cannot be reduced to one executable. A helper never replaces
+the application's declared binary.
+
+Launchers that cannot be reduced to one application-specific executable are
+shown as `NeedsRunning`; the picker refuses to add a rule and asks the user to
+start the application and pick its live process. This covers shell wrappers
+that start a shared interpreter (`python3 main.py`, `sh -c ...`,
+`java -jar ...`), command-substitution launchers and Flatpak/Snap applications
+that are not installed or whose command is generated at runtime. If two
+Flatpak applications expose the same sandbox path, both rows are marked
+`Ambiguous` because one rule cannot distinguish them.
+
 `include_children` (ancestry matching) is rejected on both platforms because
-sing-box exposes no ancestry predicate. `vrt apps` and the TUI picker now read
-the Linux process table directly and never block the UI (enumeration runs on a
-blocking thread).
+sing-box exposes no ancestry predicate. The process list and application
+catalog run on blocking threads and never stall the UI.
 
 The behaviour is covered by `scripts/linux/test-split.sh`: real DIRECT, TUNNEL
 and BLOCK sockets, the Include default, IPv6 destinations, two instances of one

@@ -4,12 +4,39 @@ All notable changes to VRT Connect are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). This is a pre-1.0 project: minor versions may contain breaking configuration or CLI changes.
 
-## [Unreleased]
+## [0.1.0-alpha.9.2] - 2026-12-14
+
+First public Linux Edition release after the independent audit of the port.
+
+### Added
+
+- A dedicated Linux split-tunneling guide (`docs/LINUX_SPLIT_TUNNELING.md`) covering the `A`/`F`/`I`/`P` pickers, APT/Flatpak/Snap resolution, DIRECT/TUNNEL/BLOCK and known limits.
+- Release packaging for Linux: DEB, RPM, AppImage, Arch package and a portable archive with the client and both cores, plus `SHA256SUMS`.
+- The daemon discovers the highest packaged sing-box version when the unit's default engine path does not exist, so a core upgrade no longer requires editing `vrt-tunnel.service`. Core directory versions are now compared numerically (`1.14.6` is newer than `1.9.0`); lexicographic sorting could silently select an older core.
+- Linux tests for Snap launcher names, Flatpak host-path mapping, helper-process rejection, regex escaping and IPv6 route selection.
+
+### Fixed
+
+- A manual path or file-browser symlink to `/snap/bin/<app>` resolved to `/usr/lib/snapd/snapd` because `canonicalize()` followed the launcher symlink. It now resolves to the snap's application path and is stored as `/snap/<name>/current/...`.
+- `/snap/bin/<snap>.<app>` selected the snap's default app (or failed) instead of the named app; an undeclared app name now fails explicitly instead of silently routing another binary.
+- A file picked inside a Flatpak deployment was stored as the host deployment-hash path, which never appears in `/proc/<pid>/exe`. It now maps to `/app/...`.
+- A running Flatpak/Snap helper (`bwrap`, `xdg-dbus-proxy`, …) could be chosen over the application's declared binary. The declared command is authoritative; a live process is used only when it matches or the launcher is opaque.
+- The Linux Settings screen showed the Windows **Bypass Local Network** setting and always reported “Could not read network interfaces”, because the adapter detection is Windows-only. The setting and the adapter catalog are no longer shown on Linux; private ranges stay direct.
+- Enabling Bypass Local Network in a Linux local-proxy session failed with an unsupported local-network error. The Windows-only detection is no longer called on Linux.
+- With IPv6 disabled, Linux still installed IPv6 routes and required an IPv6 route check, so an IPv4-only host could fail to connect. Routes, policy rules and route checks now follow the IPv6 setting; unmarked IPv6 stays dropped by the guard.
+- Linux-localised Split text still used the Windows `EXE` wording in one path; the Linux hint is used consistently, and the Windows-only child-process column is not rendered.
+- Upgrading the package replaced `/usr/bin/vrt` but left the old daemon process running, so fixes in the service binary only took effect after a manual restart or reboot. The upgrade now reloads systemd and restarts an active `vrt-tunnel.service`; a service the administrator stopped or disabled stays that way.
+- The release build's Snap/Flatpak paths are covered by end-to-end TUI tests (application picker, file browser symlink, manual path and persistence after restart).
+- The namespace test wrappers now stage the Python fixtures and both cores in `/tmp` before entering the user namespace (a private `750` home directory is not traversable from the namespace) and read complete TCP responses instead of one segment. `test-tun.sh`/`test-split.sh` are executable in git.
+
+## [0.1.0-alpha.9.1] - 2026-12-14
 
 ### Added
 
 - Linux Edition restored and ported onto the current shared codebase (Windows alpha.9) instead of the stale `linux/full-port` fork. Linux-only code is isolated behind `cfg(target_os = "linux")`; the TUI, profiles, subscriptions, configuration model, themes and split-rule model stay shared.
 - Linux per-application split tunneling: real `/proc` process discovery for `vrt apps` and the TUI picker (races, permissions and kernel threads handled per entry), and DIRECT/TUNNEL/BLOCK compilation into sing-box `process_path` rules. Paths are absolute, case-sensitive and canonicalised, and the kernel's ` (deleted)` marker is stripped so rules survive upgrades.
+- Native Linux Split tunneling UI: `A` opens an installed-application catalog built from APT/XDG desktop entries, Flatpak exports and Snap metadata; `F` browses executable files by mode bits; `P` keeps the live process picker. Symlinks, `env`, simple `exec` wrappers, Flatpak sandbox commands and Snap launchers are resolved to the path `/proc/<pid>/exe` reports. Snap rules are stored as `/snap/<name>/current/...` and compiled revision-independently. Launchers that cannot be reduced to one application-specific executable are reported honestly and fall back to the process picker; no `.exe` filters, Windows paths, tray settings or Windows-only hints are shown on Linux.
+- Country flags are rendered as real Sixel artwork on Linux and other POSIX terminals when the host answers the DA1/`CSI 16 t` capability queries, with the existing ISO fallback; `VRT_SIXEL` can force or disable the probe.
 - `vrt doctor` with PASS/WARN/FAIL checks for the distribution, systemd, the service, the `vrtvpn` group, group membership, socket permissions, TUN, nftables, both cores, DNS backend, IPv4/IPv6, routes, process discovery and the split backend, each with a safe remediation, plus `--json` and a non-zero exit on failures.
 - Rootless Debian package builder (`scripts/linux/package-debian.sh`) and Linux/Windows CI workflows. The package ships Xray's `geoip.dat`/`geosite.dat`, without which the generated routing is rejected.
 - Runtime test suites for the privileged path: `scripts/linux/test-tun.sh` (TUN, IPv4/IPv6 TCP/UDP, MTU, DNS hijack, domain split, rollback on core/client/daemon failure, foreign nftables preservation) and `scripts/linux/test-split.sh` (real per-process DIRECT/TUNNEL/BLOCK, Include default, IPv6 destinations, multiple instances, restart, two JREs, DNS egress). Both run in CI.

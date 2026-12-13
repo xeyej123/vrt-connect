@@ -1,4 +1,6 @@
 #!/bin/sh
+# TUN/DNS/rollback test in a private network namespace.
+# Usage: test-tun.sh /path/to/vrt /path/to/sing-box
 set -eu
 if [ "$#" -ne 2 ]; then
     echo "Usage: $0 /path/to/vrt /path/to/sing-box" >&2
@@ -6,8 +8,17 @@ if [ "$#" -ne 2 ]; then
 fi
 test_script=$(dirname "$(realpath "$0")")/test-tun.py
 peer_script=$(dirname "$(realpath "$0")")/peer.py
-export peer_script
-exec unshare -Urnm sh -eu -c '
+# The namespace may not be able to traverse a private home directory. Stage the
+# scripts and cores in /tmp (world-traversable) before entering it.
+stage=$(mktemp -d "${TMPDIR:-/tmp}/vrt-tun-test.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+chmod 755 "$stage"
+install -m644 "$test_script" "$stage/test-tun.py"
+install -m644 "$peer_script" "$stage/peer.py"
+install -m755 "$1" "$stage/vrt"
+install -m755 "$2" "$stage/sing-box"
+export peer_script="$stage/peer.py"
+unshare -Urnm sh -eu -c '
     mount -t tmpfs tmpfs /run
     mkdir /run/vrt-tunnel
     ip link set lo up
@@ -43,4 +54,4 @@ exec unshare -Urnm sh -eu -c '
     ip addr add 10.20.30.22/24 dev vrt-fixture
     ip link set vrt-fixture up
     python3 "$@"
-' vrt-tun-test "$test_script" "$1" "$2"
+' vrt-tun-test "$stage/test-tun.py" "$stage/vrt" "$stage/sing-box"

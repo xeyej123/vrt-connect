@@ -47,8 +47,18 @@ case "${1:-}" in
     upgrade)
         systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf
         add_client_user
-        if systemctl --root=/ is-enabled --quiet "$unit"; then
-            start_if_booted
+        # The unit file and /usr/bin/vrt have just been replaced. Restart an
+        # active daemon so it runs the new code; a service the administrator
+        # stopped or disabled stays in that state.
+        if [ -d /run/systemd/system ]; then
+            if ! systemctl daemon-reload; then
+                printf 'VRT Connect: systemd could not reload the updated unit.\n' >&2
+            fi
+            if systemctl is-active --quiet "$unit"; then
+                if ! systemctl restart "$unit"; then
+                    printf 'VRT Connect: %s could not be restarted; see the systemd journal.\n' "$unit" >&2
+                fi
+            fi
         fi
         ;;
     remove)

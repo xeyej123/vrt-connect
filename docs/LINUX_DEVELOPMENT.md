@@ -9,9 +9,11 @@ crates/vrt-core          backend, config generation, split rules, metrics
 crates/vrt-core/src/linux.rs         resolver, `vrt doctor`, public IP
 crates/vrt-core/src/linux/tunnel.rs  systemd daemon and socket client
 crates/vrt-core/src/linux/process.rs /proc process discovery
+crates/vrt-core/src/linux/apps.rs    installed apps and launcher resolution
+crates/vrt-tui/src/sixel.rs          POSIX Sixel capability probe
 crates/vrt-config        settings and XDG storage
 packaging/linux          unit, sysusers, maintainer scripts, desktop, icon
-scripts/linux            TUN namespace tests, Debian builder
+scripts/linux            TUN namespace tests and package builders
 ```
 
 ## Build and test
@@ -35,13 +37,22 @@ real:
 
 ```sh
 cargo build --release -p vrt-cli --bin vrt
-scripts/linux/package-debian.sh            # builds the binary and the .deb
-scripts/linux/package-debian.sh --skip-build --out /tmp/out
+scripts/linux/package-debian.sh   --skip-build --out dist
+scripts/linux/package-rpm.sh      --skip-build --out dist
+scripts/linux/package-arch.sh     --skip-build --out dist
+scripts/linux/package-portable.sh --skip-build --out dist
+scripts/linux/package-appimage.sh --skip-build --out dist \
+    --appimagetool /path/to/AppRun --runtime /path/to/runtime-x86_64
 ```
 
-The script assembles the tree and calls `dpkg-deb --root-owner-group`, so no
-root and no debhelper are required. Maintainer scripts live in
-`packaging/linux/debian/`; shared install logic is `packaging/linux/service-setup`.
+The Debian builder assembles the tree and calls `dpkg-deb --root-owner-group`,
+so no root and no debhelper are required. Maintainer scripts live in
+`packaging/linux/debian/`; shared install logic is
+`packaging/linux/service-setup`. The RPM builder needs `rpmbuild` (or set
+`RPMBUILD`); the Arch builder uses `bsdtar` for `.MTREE` when available. The
+AppImage builder needs an extracted `appimagetool` and a type-2 runtime; both
+are published by the AppImage project. No builder writes outside `dist/` and
+temporary directories.
 
 ## Privileged testing
 
@@ -115,15 +126,19 @@ any check fails, which makes it usable in CI.
 
 ## Release checklist (Linux)
 
-1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`,
+1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace`.
 2. Windows cross-check.
-3. Build the `.deb` and install it on a clean Ubuntu VM as a normal user.
-4. Sign out/in, then `vrt doctor` — all PASS except optional IPv6.
-5. Connect with a test profile; verify IPv4/IPv6, DNS, TCP/UDP, QUIC.
-6. Add a Minecraft/JVM rule from the process picker; verify the process really
+3. Verify the core archives against the publishers' `.dgst`/SHA-256 and compare
+   the extracted files with `cores/`.
+4. Build the `.deb` and install it on a clean Ubuntu VM as a normal user.
+5. Sign out/in, then `vrt doctor` — all PASS except optional IPv6.
+6. Connect with a test profile; verify IPv4/IPv6, DNS, TCP/UDP, QUIC.
+7. Add a Minecraft/JVM rule from the process picker; verify the process really
    uses the selected path.
-7. Disconnect; diff network state against the baseline.
-8. `SIGKILL` the daemon; confirm `ExecStopPost` restores the network.
-9. Upgrade over the previous version; confirm settings, profiles and rules
-   survive. Remove; confirm no system files remain and user data is intact.
+8. Disconnect; diff network state against the baseline.
+9. `SIGKILL` the daemon; confirm `ExecStopPost` restores the network.
+10. Upgrade over the previous version; confirm settings, profiles and rules
+    survive. Remove; confirm no system files remain and user data is intact.
+11. Build every available format, run the binaries from the extracted payloads
+    and write `SHA256SUMS`.

@@ -1,12 +1,12 @@
 Name: vrt-connect-linux
-Version: 0.1.0~alpha.9
+Version: 0.1.0~alpha.9.2
 Release: 1
 Summary: VRT Connect Linux Edition
 License: GPL-3.0-or-later AND MPL-2.0 AND MIT AND Unicode-3.0
 URL: https://github.com/xeyej123/vrt-connect
 Source0: vrt-linux-payload.tar
 ExclusiveArch: x86_64
-Requires: iproute
+Requires: (iproute or iproute2)
 Requires: nftables
 Requires: systemd
 Requires(post): systemd
@@ -50,6 +50,13 @@ fi
 %license /usr/share/licenses/vrt-connect-linux
 
 %changelog
+* Mon Dec 14 2026 Vector Runtime Technologies - 0.1.0~alpha.9.2-1
+- Publish the verified Linux Edition: native APT/Flatpak/Snap application
+  catalog, corrected Snap and Flatpak path resolution, Linux-only settings,
+  IPv6-aware route installation, packaged-core discovery and Sixel flags.
+* Mon Dec 14 2026 Vector Runtime Technologies - 0.1.0~alpha.9.1-1
+- Ship the alpha.9.1 Linux build of the restored port: per-app split tunneling,
+  vrt doctor, Xray geodata, group membership and Debian packaging.
 * Sun Dec 13 2026 Vector Runtime Technologies - 0.1.0~alpha.9-1
 - Restore Linux Edition on the alpha.9 codebase: per-app split tunneling,
   vrt doctor, Xray geodata, group membership and Debian packaging.

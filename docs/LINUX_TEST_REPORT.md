@@ -139,6 +139,94 @@ supported.
 | Kill switch | not implemented, not advertised | NOT IMPLEMENTED |
 | Custom nftables coexist beyond a foreign table | tested with one foreign table only | PARTIAL |
 
+## Phase 4 — final Linux Edition audit (2026-12-14, E0)
+
+The 0.1.0-alpha.9.2 release was audited on the Ubuntu 26.10 host (kernel
+7.3.0-15, GNOME/Wayland, glibc 2.44). The host has a third-party TUN active, so
+all network-changing checks were run in a private network namespace; the
+active VPN was not touched.
+
+### Build and tests
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS (two pre-existing manifest warnings only) |
+| `cargo test --workspace` | 252 passed, 0 failed, 1 ignored |
+| Release binary | `vrt 0.1.0-alpha.9.2`, built with rustc 1.100.1 |
+
+### Live system discovery
+
+| Check | Result |
+| --- | --- |
+| Installed applications | 46 rows: 38 APT/XDG, 7 Snap, 1 Flatpak |
+| Firefox Snap | `/snap/firefox/current/usr/lib/firefox/firefox`; live `/proc/6292/exe` = `/snap/firefox/9036/usr/lib/firefox/firefox` |
+| Sober Flatpak | `/app/bin/sober`; live sandbox processes expose `/app/bin/sober`, helpers expose `/usr/bin/bwrap` |
+| cgroup parsers | `app-flatpak-org.vinegarhq.Sober-2374727182.scope`, `snap.firefox.firefox-941a9039-….scope` |
+| Processes | 191–198 readable; 142–148 with executable paths (process churn during the audit) |
+| Manual `/snap/bin/firefox` | resolves to `/snap/firefox/current/usr/lib/firefox/firefox`, not snapd |
+| Host Flatpak deployment path | maps to `/app/bin/sober` |
+
+### Linux TUI (GNOME/Wayland, kitty)
+
+| Check | Result |
+| --- | --- |
+| Split screen text | Linux hint, no `EXE`, no Windows paths, no tray/footer row |
+| Settings | Local Network Bypass and the Windows adapter catalog are not shown |
+| `A` → Firefox → save | Rule saved as `/snap/firefox/current/usr/lib/firefox/firefox`, TUNNEL, enabled |
+| Restart | Rule still present |
+| `I` → `/snap/bin/firefox` | Dialog shows the Snap path; saved rule is the current Snap path |
+| `F` → symlink to `/snap/bin/firefox` | Resolves to the Snap application, not snapd |
+| `F` → symlink to the Sober deployment | Resolves to `/app/bin/sober` |
+| `P` | Live process list renders with full paths and PID/parent data |
+| Country flags | ISO fallback in kitty; a PTY advertising Sixel produced 9 streams / 8 unique 22×17 rasters (decoded and visually checked); no physical Sixel display was available |
+
+### Real routing engine (rootless, no TUN)
+
+sing-box 1.14.6 mixed inbound with the same `process_path_regex` compilation:
+
+| Rule | TCP | UDP |
+| --- | --- | --- |
+| TUNNEL | SOCKS proxy returned `T` | SOCKS UDP relay returned `T` |
+| BLOCK | SOCKS request rejected | no response |
+| Include default | direct peer returned `DIRECT` | direct peer returned `DIRECT` |
+
+This proves the executable-owner match for TCP and UDP. The TUN datapath is
+covered by the namespace suites below.
+
+### Privileged suites and installation
+
+| Check | Result |
+| --- | --- |
+| `scripts/linux/test-tun.sh` (private netns) | PASS — MTU 1420, IPv4/IPv6 TCP/UDP, LAN direct, DNS hijack, domain split, foreign-TUN refusal, rollback on core/client/daemon failure, foreign nftables table preserved |
+| `scripts/linux/test-split.sh` (private netns) | PASS — TUNNEL/DIRECT/BLOCK, include default, IPv6, multiple instances, restart; Java skipped (one JRE) |
+| DEB 9.2 install/upgrade from 9.1 | PASS — `apt` replaced 0.1.0~alpha.9.1 with 0.1.0~alpha.9.2 |
+| User data preserved | PASS — `config.json` and both subscription files byte-identical (SHA-256 before/after); 640 profiles |
+| Service restart with the new daemon | PASS — new MainPID at 02:24:40, active, `cap_net_admin`, socket `0660 root:vrtvpn`; no auto-connect (`vrtvpn0` absent, no `vrt_vpn` table) |
+| `vrt doctor` after install | PASS — 20 checks, 0 issues; IPv6 WARN only |
+| Installed TUI (GNOME/Wayland) | PASS — `vrt 0.1.0-alpha.9.2`, Linux split screen, A picker shows Firefox Snap and Sober Flatpak |
+
+### Packages and integrity
+
+| Artifact | Result |
+| --- | --- |
+| DEB | Built; version/dependencies/content inspected; binary runs from the extracted tree |
+| RPM | Built; `rpm -K` digests OK; payload hashes match the sources |
+| Arch `.pkg.tar.zst` | Built; `.PKGINFO`, `.INSTALL`, `.MTREE`, payload hashes inspected |
+| AppImage | Built; `--appimage-extract-and-run --version` and `apps` work |
+| Portable `.tar.gz` + bare binary | Extracted and run; `vrt doctor` finds the bundled cores |
+| Cores | Official archives SHA-256 verified; extracted sing-box/Xray/geo files match the packaged files |
+| SHA256SUMS | Generated for every release asset |
+
+Measured: connect 452 ms, sing-box RSS 58.3 MiB, disconnect 31 ms. The host's
+third-party TUN (`tun_incy`) stayed up; the VRT suites ran in a private
+namespace and the installed package did not connect by itself.
+
+The Java sub-case was skipped on this host because only one JRE is installed;
+it is covered by the Phase 2/3 runs on the VM. The live VPN provider test
+remains blocked: no subscription or credentials were available. Kill switch,
+Xray TUN and scoped routes remain unimplemented.
+
 ## Conclusion
 
 On Ubuntu 26.10 the installed product passes the full privileged suite: TUN,
