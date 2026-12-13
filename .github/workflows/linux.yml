@@ -101,5 +101,9 @@ jobs:
       # namespace, so relaxing that restriction here affects nothing else.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install packet capture
+        run: sudo apt-get update && sudo apt-get install -y tcpdump
       - name: Run TUN tests
         run: scripts/linux/test-tun.sh "$PWD/target/release/vrt" "$PWD/cores/sing-box/${SING_BOX_VERSION}/sing-box"
+      - name: Run split-tunneling tests
+        run: scripts/linux/test-split.sh "$PWD/target/release/vrt" "$PWD/cores/sing-box/${SING_BOX_VERSION}/sing-box"

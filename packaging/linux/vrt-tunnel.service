@@ -3,11 +3,15 @@ Description=VRT Connect Linux Edition tunnel service
 Documentation=https://github.com/xeyej123/vrt-connect
 After=network.target
 Wants=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=notify
 NotifyAccess=main
 WatchdogSec=20s
+Restart=on-failure
+RestartSec=2s
 User=root
 Group=vrtvpn
 RuntimeDirectory=vrt-tunnel
