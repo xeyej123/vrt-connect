@@ -24,8 +24,9 @@ exec unshare -Urnm sh -eu -c '
             sleep .05
         done
         ip addr add 192.0.2.21/30 dev vrt-peer
+        ip addr add 10.20.30.21/24 dev vrt-peer
         ip link set vrt-peer up
-        exec python3 -m http.server 18500 --bind 192.0.2.21 --directory /run
+        exec python3 -m http.server 18500 --bind 0.0.0.0 --directory /run
     " >/dev/null 2>&1 &
     peer=$!
     trap "kill $peer 2>/dev/null || true; wait $peer 2>/dev/null || true" EXIT
@@ -37,6 +38,7 @@ exec unshare -Urnm sh -eu -c '
     done
     ip link set vrt-peer netns "$peer"
     ip addr add 192.0.2.22/30 dev vrt-fixture
+    ip addr add 10.20.30.22/24 dev vrt-fixture
     ip link set vrt-fixture up
     python3 "$@"
 ' vrt-tun-test "$test_script" "$1" "$2"

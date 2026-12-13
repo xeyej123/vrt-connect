@@ -223,20 +223,30 @@ async fn nft(args: &[&str], input: Option<&str>) -> io::Result<Vec<u8>> {
 }
 
 const OWNER: &str = "VRT Connect Linux Edition v1";
+const NFT_TABLE: &str = "vrt_vpn";
+
+/// A table is ours only if its owner comment matches exactly. Older nftables
+/// versions omit the comment from JSON, so the caller passes the text listing.
+fn table_comment_matches(comment: Option<&str>, text: &str) -> bool {
+    match comment {
+        Some(comment) => comment == OWNER,
+        None => text.contains(&format!("comment \"{OWNER}\"")),
+    }
+}
 
 /// Rules live in one privately named table. Nothing here reads, flushes or
 /// replaces other tables: a foreign ruleset must survive connect/disconnect.
 fn guard_script() -> String {
     format!(
         r#"
-create table inet vrt_vpn {{ comment "{OWNER}"; }}
-add chain inet vrt_vpn output {{ type filter hook output priority filter; policy drop; }}
-add rule inet vrt_vpn output oifname "lo" accept
-add rule inet vrt_vpn output oifname "{TUN}" accept
-add rule inet vrt_vpn output meta mark {MARK} accept
-add rule inet vrt_vpn output ip6 hoplimit 255 icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit }} accept
-add chain inet vrt_vpn dns {{ type nat hook output priority -105; policy accept; }}
-add rule inet vrt_vpn dns meta mark != {MARK} meta l4proto {{ tcp, udp }} th dport 53 redirect to :{DNS_PORT}
+create table inet {NFT_TABLE} {{ comment "{OWNER}"; }}
+add chain inet {NFT_TABLE} output {{ type filter hook output priority filter; policy drop; }}
+add rule inet {NFT_TABLE} output oifname "lo" accept
+add rule inet {NFT_TABLE} output oifname "{TUN}" accept
+add rule inet {NFT_TABLE} output meta mark {MARK} accept
+add rule inet {NFT_TABLE} output ip6 hoplimit 255 icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit }} accept
+add chain inet {NFT_TABLE} dns {{ type nat hook output priority -105; policy accept; }}
+add rule inet {NFT_TABLE} dns meta mark != {MARK} meta l4proto {{ tcp, udp }} th dport 53 redirect to :{DNS_PORT}
 "#
     )
 }
@@ -356,11 +366,22 @@ pub async fn recover() -> io::Result<()> {
     let Some(table) = entries
         .iter()
         .map(|entry| &entry["table"])
-        .find(|table| table["name"] == "vrt_vpn" && table["family"] == "inet")
+        .find(|table| table["name"] == NFT_TABLE && table["family"] == "inet")
     else {
         return Ok(());
     };
-    if table["comment"] != OWNER {
+    // nftables before 1.0.9 omits table comments from JSON output, so fall
+    // back to the text listing that always carries the comment.
+    let owned = match table["comment"].as_str() {
+        Some(comment) => comment == OWNER,
+        None => {
+            let text =
+                String::from_utf8_lossy(&nft(&["list", "table", "inet", NFT_TABLE], None).await?)
+                    .into_owned();
+            table_comment_matches(None, &text)
+        }
+    };
+    if !owned {
         return Err(io::Error::other(
             "refusing to alter an nftables table not owned by VRT",
         ));
@@ -405,7 +426,7 @@ pub async fn recover() -> io::Result<()> {
         ])
         .await?;
     }
-    nft(&["delete", "table", "inet", "vrt_vpn"], None).await?;
+    nft(&["delete", "table", "inet", NFT_TABLE], None).await?;
     Ok(())
 }
 
@@ -478,7 +499,9 @@ fn config(request: &Request, secret: &str) -> io::Result<Value> {
         .get_mut("rules")
         .and_then(Value::as_array_mut)
         .expect("generated route rules");
-    rules.retain(|rule| rule["ip_is_private"] != true);
+    // Keep the generated private-range exception: local networks stay
+    // reachable by default, matching the Windows Edition, while the split
+    // policy decides everything else.
     rules.insert(
         0,
         json!({"inbound":["dns-v4","dns-v6"],"action":"hijack-dns"}),
@@ -705,6 +728,20 @@ mod tests {
         CoreManager::validate_input(CoreKind::SingBox, &engine, Some(&bytes), None)
             .await
             .expect("daemon config must be accepted by sing-box");
+    }
+
+    #[test]
+    fn table_ownership_accepts_json_and_text_forms() {
+        assert!(table_comment_matches(Some(OWNER), ""));
+        assert!(!table_comment_matches(Some("someone else"), ""));
+        // nftables 1.0.2 JSON has no comment; the text listing does.
+        let text = format!("table inet vrt_vpn {{\n\tcomment \"{OWNER}\"\n}}\n");
+        assert!(table_comment_matches(None, &text));
+        assert!(!table_comment_matches(
+            None,
+            "table inet vrt_vpn {\n\tcomment \"another tool\"\n}"
+        ));
+        assert!(!table_comment_matches(None, "table inet vrt_vpn {\n}"));
     }
 
     #[test]

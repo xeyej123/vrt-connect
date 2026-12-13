@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                     {"suffix": "block.test.ru", "action": "block"},
                 ],
             }
-            (data / "config.json").write_text(json.dumps({"domain_routing": policy}))
+            (data / "config.json").write_text(json.dumps({"tun_mtu": 1420, "domain_routing": policy}))
             if failure == "vpn-conflict":
                 cmd("ip", "tuntap", "add", "dev", "other-vpn", "mode", "tun")
                 cmd("ip", "link", "set", "other-vpn", "up")
@@ -130,6 +130,13 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                             assert (not response if result is None else result in response), (host, response)
                         print("split domain: DIRECT through peer, TUNNEL through SOCKS, BLOCK rejected")
                     if failure == "none":
+                        link = json.loads(cmd("ip", "-j", "-d", "link", "show", "vrtvpn0"))[0]
+                        assert link["mtu"] == 1420, link
+                        print("MTU 1420 from settings applied to vrtvpn0")
+                        with socket.create_connection(("10.20.30.21", 18500), timeout=3) as lan:
+                            lan.sendall(b"GET / HTTP/1.0\r\nHost: lan\r\n\r\n")
+                            assert b"Directory listing" in lan.recv(4096)
+                        print("private destination stayed direct (LAN reachable)")
                         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stub:
                             query = bytes.fromhex("123401000001000000000000076578616d706c6503636f6d0000010001")
                             stub.sendto(query, ("127.0.0.53", 53))
