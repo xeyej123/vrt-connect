@@ -1,14 +1,19 @@
 # VRT Connect — Linux installation
 
-Target: **Ubuntu 24.04 LTS or newer** (glibc ≥ 2.39). Install, service, TUN
-data path, DNS, split tunneling, upgrade and removal were verified on Ubuntu
-24.04.5. Debian 13 and other systemd distributions with glibc ≥ 2.39 are
-expected to work but were not exercised.
+Primary target: **Ubuntu 26.10** (glibc 2.44). Install, service, TUN data path,
+DNS, split tunneling, Xray proxy mode, TUI, upgrade and removal were verified
+on Ubuntu 26.10, both on a host and in a clean VM.
+
+**Ubuntu 24.04 LTS (glibc 2.39)** is supported and regression-tested with the
+same artifact. The minimum is glibc 2.39; Debian 13 and other systemd
+distributions with glibc ≥ 2.39 are expected to work but were not exercised.
 
 Ubuntu 22.04 (glibc 2.35) is **not supported**: `apt` refuses the package with
 `Depends: libc6 (>= 2.39)`. The network code itself was tested there and works,
 but the released binary is built against 2.39 and prints a loader warning on
 2.35. Supporting it would require building releases on an older glibc.
+
+See `docs/UBUNTU_26_10_COMPATIBILITY.md` for the 26.10-specific results.
 
 ## From a Debian package
 

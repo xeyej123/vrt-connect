@@ -137,6 +137,16 @@ and BLOCK sockets, the Include default, IPv6 destinations, two instances of one
 application, restart with a new PID, and two separate JREs (the Minecraft
 launcher shape).
 
+## Diagnostics
+
+`vrt doctor` is read-only. It reports the VRT and glibc versions, the
+distribution and kernel, systemd, the service, the `vrtvpn` group and
+membership, the socket and its permissions, TUN, nftables, both cores, the DNS
+backend plus `systemd-resolved` and `NetworkManager`, IPv4/IPv6, routes,
+process discovery and the split backend. Every failing check carries a safe fix
+and the requirements that fix needs (`root`, `re-login`, `service restart`).
+It never prints profile secrets, and exits non-zero when a check fails.
+
 ## Kill switch
 
 There is no user-selectable kill switch on Linux, and the setting is not shown
@@ -169,3 +179,4 @@ implemented and must not be advertised until it is.
 | Scoped routes | Supported (`--route`) | Not supported (whole system) |
 | Xray TUN | Not used | Not supported; sing-box only |
 | Kill switch | Windows service | Not implemented; not exposed (in-session drop only) |
+| Notification area | Native tray icon | Not present; not started outside Windows |

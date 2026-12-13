@@ -14,11 +14,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rootless Debian package builder (`scripts/linux/package-debian.sh`) and Linux/Windows CI workflows. The package ships Xray's `geoip.dat`/`geosite.dat`, without which the generated routing is rejected.
 - Runtime test suites for the privileged path: `scripts/linux/test-tun.sh` (TUN, IPv4/IPv6 TCP/UDP, MTU, DNS hijack, domain split, rollback on core/client/daemon failure, foreign nftables preservation) and `scripts/linux/test-split.sh` (real per-process DIRECT/TUNNEL/BLOCK, Include default, IPv6 destinations, multiple instances, restart, two JREs, DNS egress). Both run in CI.
 - `Restart=on-failure` for `vrt-tunnel.service` with a start limit, so a crashed daemon is brought back after `ExecStopPost` restores the network.
+- Ubuntu 26.10 (glibc 2.44, systemd 261, nftables 1.1.6) as the primary target, verified end to end in a VM; Ubuntu 24.04 LTS regression-tested with the same artifact and documented in `docs/UBUNTU_26_10_COMPATIBILITY.md`.
+- `vrt doctor` reports the VRT and glibc versions, checks `systemd-resolved` and `NetworkManager` explicitly, and labels every fix with the requirements it has (root, re-login, service restart).
+- Deterministic `DIRECT` peer fixture for the namespace test suites, independent of the Python version.
 
 ### Fixed
 
 - Linux TUN dropped the generator's private-range DIRECT exception, so LAN and other local networks became unreachable while connected. The exception is kept by default, matching the Windows Edition.
 - Rollback refused to remove its own nftables table on nftables versions that omit table comments from JSON (before 1.0.9, e.g. Ubuntu 22.04), which left the tunnel unable to disconnect. It now falls back to the text listing.
+- Linux started the Windows notification-area icon on every launch and reported it unavailable. It is no longer attempted outside Windows.
 - Linux installations never added the user to the `vrtvpn` group, so the service was active but the client could not open the control socket. The installer now adds the installing user and the diagnosis explains the required re-login.
 - `vrt apps` and the application picker failed on Linux with a Windows-only process API error.
 - Enabling any application rule made Linux TUN refuse to connect; the IPC protocol now carries split mode, rules and the IPv6 preference.

@@ -142,6 +142,18 @@ You are running the binary on Ubuntu 22.04 or another system with glibc < 2.39.
 loader and the command may still run, but the configuration is unsupported and
 unverified. Use Ubuntu 24.04 or newer.
 
+## Ubuntu 26.10 notes
+
+- `[WARN] NetworkManager: inactive` is informational. A minimal or cloud
+  install may only run `systemd-resolved`; VRT redirects port 53 itself, so
+  either resolver arrangement works.
+- `[WARN] IPv6` without a global address is normal on many networks and does
+  not affect IPv4.
+- The notification-area tray is a Windows feature and is not started on Linux;
+  there is no warning about it.
+- `vrt doctor` prints the requirements next to each fix (`(requires: root,
+  re-login)`), so you know whether a new login or a service restart is needed.
+
 ## Removing and reinstalling
 
 ```sh

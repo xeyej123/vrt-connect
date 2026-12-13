@@ -1,7 +1,8 @@
 # VRT Connect — Linux source map
 
-Verified on Ubuntu 26.10 (kernel 7.3, glibc 2.41) at branch `linux/ubuntu`,
-based on `main` @ `97b9368` (`v0.1.0-alpha.9`).
+Verified on Ubuntu 26.10 (kernel 7.3, glibc 2.44) at branch `linux/ubuntu`,
+based on `main` @ `97b9368` (`v0.1.0-alpha.9`). Ubuntu 24.04 LTS is the
+regression target; see `UBUNTU_26_10_COMPATIBILITY.md`.
 
 The Linux Edition was never merged into `main`. It lives on the
 `linux/full-port` branch (tip `0483ee3`, tag `v0.1.0-alpha.7-linux.4`), which
@@ -19,8 +20,8 @@ product.
 | TUI themes | `crates/vrt-themes/src/lib.rs` | 24 built-in palettes, user themes | Shared, active |
 | Core logic | `crates/vrt-core/src/{backend,config_gen,split,metrics,process}.rs` | Core supervision, config generation, split rules | Shared, active |
 | Protocols / import | `crates/vrt-protocols`, `crates/vrt-subscriptions` | URI, Clash, Xray/sing-box JSON, subscriptions | Shared, active |
-| Linux backend | `crates/vrt-core/src/linux.rs` | Resolver access, `vrt doctor`, public IP | Restored, rewritten |
-| TUN daemon + client | `crates/vrt-core/src/linux/tunnel.rs` | systemd service, IPC, nftables, routes, sing-box launch | Restored, verified on 24.04 |
+| Linux backend | `crates/vrt-core/src/linux.rs` | Resolver access, `vrt doctor` (versions, glibc, resolvers, remediation requirements), public IP | Restored, rewritten |
+| TUN daemon + client | `crates/vrt-core/src/linux/tunnel.rs` | systemd service, IPC, nftables, routes, sing-box launch | Restored, verified on 26.10 and 24.04 |
 | IPC | `crates/vrt-core/src/linux/tunnel.rs` (`Request`/`Reply`, `send`/`receive`) | Length-prefixed JSON over a Unix socket | Restored, extended to v3 |
 | Firewall | `crates/vrt-core/src/linux/tunnel.rs` (`guard_script`, `recover`) | nftables table `inet vrt_vpn`, DNS redirect | Restored |
 | DNS | `crates/vrt-core/src/linux/tunnel.rs` (`config`), `linux.rs` | DoH through the tunnel, port-53 redirect | Restored (partial DoH verification) |
@@ -36,7 +37,8 @@ product.
 | RPM spec | `packaging/linux/vrt-connect-linux.spec` | Fedora/openSUSE packaging | Restored, **out of date** |
 | Arch hooks | `packaging/linux/vrt-connect.install` | pacman install hooks | Restored |
 | TUN tests | `scripts/linux/test-tun.sh`, `scripts/linux/test-tun.py` | Namespace integration test | Restored, extended (MTU, LAN) |
-| Split tests | `scripts/linux/test-split.sh`, `scripts/linux/test-split.py` | Real per-process traffic, Java, DNS egress | **New** |
+| Split tests | `scripts/linux/test-split.sh`, `scripts/linux/test-split.py` | Real per-process traffic, Java, DNS egress, timings | **New** |
+| Direct peer fixture | `scripts/linux/peer.py` | Deterministic `DIRECT` HTTP fixture for both suites | **New** |
 | Unit/integration tests | `crates/**/src/**/tests`, `crates/vrt-core/tests` | Rust test suites | Extended |
 | CI | `.github/workflows/linux.yml`, `.github/workflows/windows.yml` | Build, lint, test, package | **New** |
 

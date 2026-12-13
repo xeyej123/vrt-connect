@@ -1,189 +1,151 @@
 # VRT Connect — Linux test report
 
-Phase 2 (runtime validation). Date: 2026-12-13.
+Phase 3 (Ubuntu 26.10 primary). Date: 2026-12-13. Branch `linux/ubuntu`.
 
 ## Environments
 
 | ID | Environment | Details |
 | --- | --- | --- |
-| E1 | Ubuntu 24.04.5 LTS VM | kernel 6.8.0-147, glibc 2.39, nftables 1.0.9, systemd 255, KVM, root via `sudo`, 4 vCPU / 4 GiB |
-| E2 | Ubuntu 22.04.5 LTS VM | kernel 5.15.0-208, glibc 2.35, nftables 1.0.2, KVM |
-| E3 | Ubuntu 26.10 host | glibc 2.41, unprivileged user, no usable root, AppArmor blocks user namespaces |
+| E0 | Ubuntu 26.10 host | kernel 7.3.0-15, glibc 2.44, systemd 261, nftables 1.1.6, Wayland/GNOME, unprivileged user |
+| E1 | Ubuntu 26.10 VM | kernel 7.3.0-11, glibc 2.44, systemd 261, nftables 1.1.6, systemd-resolved active, NetworkManager absent, 4 vCPU, root |
+| E2 | Ubuntu 24.04.5 VM | kernel 6.8.0-147, glibc 2.39, nftables 1.0.9, systemd 255, root |
+| E3 | Ubuntu 22.04.5 VM | glibc 2.35, nftables 1.0.2 — compatibility floor only |
 
-E1 is the primary target. E2 exists only to measure the compatibility floor.
-The VMs were booted from official cloud images with a cloud-init seed; each
-network test ran inside a private network namespace (`unshare -Urnm`) so the
-VM's own connectivity was never at risk, except the deliberate host-namespace
-DNS test described below.
+Privileged suites run in a private network namespace (`unshare -Urnm`) so the
+VM's own connectivity is never at risk; the one host-namespace DNS test is
+deliberately scripted to restore the network and log to a file.
 
-Cores: sing-box 1.14.6 and Xray 26.11.9, exactly the packaged versions.
+## A. Build, lint, unit tests (E0)
 
-## A. Build, lint, unit tests (E3)
-
-| Check | Command | Expected | Actual | Status |
-| --- | --- | --- | --- | --- |
-| Format | `cargo fmt --all -- --check` | no diff | no diff | PASS |
-| Build | `cargo check --workspace --all-targets` | success | success | PASS |
-| Lints | `cargo clippy --workspace --all-targets` | no errors | no errors (2 pre-existing unused-dependency manifest warnings) | PASS |
-| Tests | `cargo test --workspace` | all pass | 223 passed, 0 failed, 1 ignored | PASS |
-| Windows build | `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` | success | success (mingw-w64 GCC 16) | PASS |
-| Config validity | `sing-box check` on generated daemon config | accepted | accepted | PASS |
-| Xray validity | generated config + `xray run -test` | accepted | accepted (geodata required) | PASS |
+| Check | Expected | Actual | Status |
+| --- | --- | --- | --- |
+| `cargo fmt --all -- --check` | no diff | no diff | PASS |
+| `cargo check --workspace --all-targets` | success | success | PASS |
+| `cargo clippy --workspace --all-targets` | no errors | no errors; 2 pre-existing manifest warnings | PASS |
+| `cargo test --workspace` | all pass | 224 passed, 0 failed, 1 ignored | PASS |
+| Windows target check | success | success (`x86_64-pc-windows-gnu`) | PASS |
+| Unit tests for Xray TUN/scoped/insecure rejection | reject before I/O | pass | PASS |
 
 ## B. Installation and service (E1)
 
 | Check | Command | Expected | Actual | Status |
 | --- | --- | --- | --- | --- |
-| Fresh install | `apt-get install ./vrt-connect_0.1.0~alpha.9_amd64.deb` | installs, service enabled+active | installed; `enabled`, `active` | PASS |
-| Group creation | `getent group vrtvpn` | group exists with the installing user | `vrtvpn:x:988:vrt` | PASS |
-| Group membership | `id -nG vrt` (new login) | contains `vrtvpn` | `vrt vrtvpn` | PASS |
-| Socket | `ls -l /run/vrt-tunnel/control.sock` | `0660 root:vrtvpn` | `srw-rw---- root vrtvpn` | PASS |
-| Diagnostics | `vrt doctor` | all PASS except optional IPv6 | 16 PASS, 1 WARN (no global IPv6) | PASS |
-| Restart | `systemctl restart vrt-tunnel` | active | active | PASS |
-| Watchdog config | `systemctl show -p WatchdogUSec -p Type` | `20s`, `notify` | `20s`, `notify` | PASS |
-| Crash restart | `kill -9 $MainPID` | new PID, active | 3142 → 3236, active after ~2 s | PASS |
-| Stop cleanup | `systemctl stop` | inactive, no `vrt_vpn` table | inactive, no table | PASS |
-| Capabilities | `systemctl show -p CapabilityBoundingSet` | only `cap_net_admin` | `cap_net_admin` | PASS |
+| Fresh install | `apt-get install ./vrt-connect_0.1.0~alpha.9_amd64.deb` | enabled + active | PASS | PASS |
+| Group and membership | `getent group vrtvpn`, `id -nG` (new login) | user in group | `vrtvpn:x:977:vrt` | PASS |
+| Socket | `ls -l /run/vrt-tunnel/control.sock` | `0660 root:vrtvpn` | PASS | PASS |
+| First session before re-login | `ls` of RuntimeDirectory | denied (0750) | denied | PASS (expected) |
+| `vrt doctor` | no issues | 20 checks, 0 issues; WARN IPv6, NetworkManager | PASS |
+| Restart / stop | `systemctl restart`, `stop` | active; cleanup | PASS | PASS |
+| Watchdog | `systemctl show` | 20 s, `notify` | PASS | PASS |
+| Crash restart | `kill -9 $MainPID` | new PID active | 4684 → 4716 | PASS |
+| Capabilities | `CapabilityBoundingSet` | only `cap_net_admin` | PASS | PASS |
 
-## C. Real TUN data path (E1)
+## C. TUN data path (E1, 26.10)
 
 Command: `sudo test-tun.sh /usr/bin/vrt /usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box`
 
 | Case | Expected | Actual | Status |
 | --- | --- | --- | --- |
-| IPv4 TCP through TUN | echo round-trip | 9 bytes returned | PASS |
-| IPv4 UDP through TUN | echo round-trip | payload returned | PASS |
-| IPv6 TCP through TUN | echo round-trip | 9 bytes returned | PASS |
-| IPv6 UDP through TUN | echo round-trip | payload returned | PASS |
-| Routing to TUN | `ip route get` names `vrtvpn0` | yes, v4 and v6 | PASS |
-| Core bypass route | marked lookup uses `dummy0` | yes | PASS |
-| Private-range direct | private destination reaches peer | "private destination stayed direct (LAN reachable)" | PASS |
-| DNS hijack | stub query yields DoH through SOCKS | assertion passed | PASS |
-| Domain split | DIRECT peer, TUNNEL proxy, BLOCK rejected | passed for `.ru`, `.su`, `.xn--p1ai` and exceptions | PASS |
-| Foreign VPN present | refuse before creating rules | `an existing tunnel interface prevents safe VRT startup` | PASS |
-| Core crash | client exits non-zero, state restored | PASS | PASS |
-| Client crash | state restored | PASS | PASS |
-| Daemon crash | state restored by `tun-recover` | PASS | PASS |
-| Foreign nft table | preserved | `inet test_foreign` survives | PASS |
-| Route/rule restore | identical to pre-connect | `ip rule` diff empty | PASS |
+| MTU from settings | `vrtvpn0` mtu 1420 | PASS | PASS |
+| IPv4 TCP/UDP through TUN | echo | PASS | PASS |
+| IPv6 TCP/UDP through TUN | echo | PASS | PASS |
+| Route to TUN, marked bypass | `vrtvpn0` / uplink | PASS | PASS |
+| LAN/private destination | direct | "private destination stayed direct" | PASS |
+| DNS hijack | DoH via SOCKS | PASS | PASS |
+| Domain split | DIRECT/TUNNEL/BLOCK | PASS | PASS |
+| Foreign TUN present | refuse before rules | PASS | PASS |
+| Core/client/daemon crash | state restored | PASS | PASS |
+| Foreign nft table | preserved | PASS | PASS |
+| `ip rule` before/after | identical | PASS | PASS |
 
-## D. Per-application split tunneling, real sockets (E1)
+## D. Split tunneling, real sockets (E1, 26.10)
 
-Command: `sudo test-split.sh /usr/bin/vrt /usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box`
-
-Client processes are copies of the interpreter with distinct executable paths;
-the Java case uses two installed JREs (17 and 21), which is the same shape as a
-launcher-bundled Minecraft runtime.
+Command: `sudo test-split.sh …`
 
 | Case | Expected | Actual | Status |
 | --- | --- | --- | --- |
-| TUNNEL rule | traffic exits via SOCKS | "T" from the proxy | PASS |
-| DIRECT rule | traffic reaches peer | directory listing | PASS |
-| BLOCK rule | traffic rejected | no proxy/peer data | PASS |
-| Include default | unlisted process direct | directory listing | PASS |
-| IPv6 destination | rule covers IPv6 | "T" | PASS |
-| Two instances | both follow the rule | both "T" | PASS |
-| Restart (new PID) | rule still applies | "T" | PASS |
-| Java, JRE A (TUNNEL) | through proxy | "T" | PASS |
-| Java, JRE B (DIRECT) | peer | directory listing | PASS |
-| Disconnect | rollback, table removed | restored, 0 tables | PASS |
+| TUNNEL / DIRECT / BLOCK | correct egress per rule | PASS | PASS |
+| Include default | unlisted process direct | PASS | PASS |
+| IPv6 destination | covered by rule | PASS | PASS |
+| Two instances, restart | rule follows executable | PASS | PASS |
+| Java JRE 17 vs 21 | different paths, different routes | PASS | PASS |
+| Timings | measured | connect 497 ms, disconnect 64 ms, sing-box RSS 57.7 MiB | PASS |
+| Disconnect | rollback, table removed | PASS | PASS |
 
-PID reuse is structurally covered: rules match the executable path, never a
-PID, and the restart case proves a new PID keeps the rule.
-
-## E. DNS (E1)
-
-Inside the namespace (`test-tun.py`, `test-split.py`):
+## E. DNS (E1, 26.10)
 
 | Case | Expected | Actual | Status |
 | --- | --- | --- | --- |
-| Stub resolver during tunnel | query redirected to core DoH | assertion passed | PASS |
-| IPv4 query to external resolver | never leaves the uplink | tcpdump on uplink: 0 port-53 packets | PASS |
-| IPv6 query to external resolver | never leaves the uplink | tcpdump on uplink: 0 packets | PASS |
-| After disconnect | DNS flows again, no leftover block | 6 port-53 packets captured | PASS |
+| Lookup before connect | resolves | resolved | PASS |
+| Stub query during tunnel | hijacked to core DoH | PASS | PASS |
+| External IPv4/IPv6 query during tunnel | no uplink egress | 0 port-53 packets on `enp0s2` | PASS |
+| Direct 1.1.1.1 and upstream 10.0.2.3 | blocked/redirected | timeouts, no packets | PASS |
+| After disconnect | resolves, egress restored | 4 port-53 packets, table gone | PASS |
+| SSH during tunnel | blocked | session dropped, recovered after disconnect | PASS |
+| `doctor --json` | no secrets | no passwords, URLs, UUIDs | PASS |
 
-On the installed service in the VM's main network namespace
-(`systemd-resolved` active, uplink `enp0s2`), with a local SOCKS fixture:
+Conntrack for already-open UDP flows is not separately measured.
+
+## F. Xray (E1, 26.10)
 
 | Case | Expected | Actual | Status |
 | --- | --- | --- | --- |
-| Lookup before connect | resolves | `example.com` resolved | PASS |
-| Direct query before connect | answer | 61 bytes from 1.1.1.1 | PASS |
-| Lookup during tunnel | carried by the core only | `getent` failed (fixture cannot answer DoH) and **0 port-53 packets left the uplink** | PASS |
-| Direct 1.1.1.1 during tunnel | blocked/redirected | timeout, no uplink packets | PASS |
-| Upstream 10.0.2.3 during tunnel | blocked/redirected | timeout, no uplink packets | PASS |
-| After disconnect | resolves, egress restored | resolved; 6 port-53 packets left; no `vrt_vpn` table | PASS |
-| SSH during tunnel | blocked (strict egress) | SSH session dropped and recovered after disconnect | PASS |
+| Proxy session (`local_socks`, `preferred_core=xray`) | starts, clean exit | `{"core":"xray","socks_port":2080,…}` | PASS |
+| Xray TUN | explicit refusal | unit-tested `Unsupported` | NOT IMPLEMENTED |
+| Scoped routes | explicit refusal | `Linux TUN requires full system routing` | NOT IMPLEMENTED |
 
-Conntrack: existing UDP flows can outlive the redirect until their entry
-expires; new lookups are correct immediately. Not separately measured.
+## G. Process discovery and TUI (E0 + E1)
 
-Profile switching: reconnect cycles were exercised repeatedly (each test
-scenario is a fresh session), but switching between two real remote profiles
-was not, because no VPN server is available (see G).
-
-## F. Kill switch
-
-| Check | Expected | Actual | Status |
+| Case | Expected | Actual | Status |
 | --- | --- | --- | --- |
-| UI exposure | must not be offered if unimplemented | no Settings toggle; config flag only | PASS |
-| Behaviour with flag set | explicit refusal | `KillSwitchRequiresService` on connect | PASS |
-| In-session leak protection | unmarked egress dropped | SSH and DNS blocked while tunnelled | PASS |
-| Fail-closed after crash | — | **not implemented**: network is restored (fail-open) | NOT IMPLEMENTED |
+| Host scan (26.10) | list with paths | 200 processes, 148 paths | PASS |
+| Scan latency (host) | fast, non-blocking | 7–12 ms for 200 processes | PASS |
+| Live Java in picker (E1) | java with JRE path | `/usr/lib/jvm/java-21-openjdk-amd64/bin/java` | PASS |
+| TUI first frame (host, release) | quick | ~4 ms | PASS |
+| TUI RSS / idle CPU | small | 6.1 MiB / 0 ticks over 3 s | PASS |
+| TUI quit | clean | 1 ms, exit 0 | PASS |
+| Tray on Linux | absent, no warning | no tray message | PASS |
 
-A user-selectable fail-closed kill switch is not implemented on Linux and is not
-advertised. The nft guard already drops every unmarked packet during a session;
-on failure the daemon restores the network deliberately. A fail-closed mode
-needs its own design (see `LINUX_ARCHITECTURE.md`).
+## H. Install/upgrade/remove (E1, 26.10)
 
-## G. Ubuntu compatibility
+| Case | Expected | Actual | Status |
+| --- | --- | --- | --- |
+| Upgrade 9 → 9.1 | data preserved | config md5 unchanged, service active | PASS |
+| Remove | package files gone, data kept | binary/unit/cores removed; config kept | PASS |
+| Purge | no package files | removed; data kept; group kept by design | PASS |
+| Reinstall | enabled, profile intact | PASS | PASS |
+| Runtime dir after stop | removed | `/run/vrt-tunnel` gone | PASS |
 
-| Case | Command | Expected | Actual | Status |
-| --- | --- | --- | --- | --- |
-| 24.04 install and run | full suite above | works | works | PASS |
-| glibc floor | `objdump -T vrt \| grep GLIBC` | documented | max `GLIBC_2.39` (`pidfd_spawnp`, `pidfd_getpid`, weak) | PASS |
-| 22.04 package install | `apt-get install ./…deb` | refused cleanly | `Depends: libc6 (>= 2.39) but 2.35` | PASS (refused) |
-| 22.04 forced binary | `test-tun.sh` with the extracted binary | — | full TUN suite passed, but every run prints a loader warning | PARTIAL |
-| 22.04 support claim | — | must not be claimed | not claimed; requires ≥ 24.04 | PASS |
+## I. Ubuntu 24.04 regression (E2)
 
-The 22.04 run shows the network code itself works on nftables 1.0.2 after the
-ownership fallback, but the released binary is built against glibc 2.39 and
-prints `weak version 'GLIBC_2.39' not found` on 2.35. Supporting 22.04 would
-require building releases on an older glibc; that is not done here.
+Same artifact installed on a fresh 24.04.5 VM: `test-tun` and `test-split` pass
+(TUN, DNS, split, rollback, DNS egress). Java was skipped because that VM had
+no JDK installed; Java was verified on 26.10 and on 24.04 in Phase 2.
 
-## H. Upgrade and removal (E1)
+## J. Ubuntu 22.04 (E3)
 
-| Case | Command | Expected | Actual | Status |
-| --- | --- | --- | --- | --- |
-| Upgrade 0.1.0~alpha.9 → 0.1.0~alpha.9.1 | `apt-get install ./new.deb` | upgrade, data kept | upgraded, config md5 unchanged, service active | PASS |
-| Reinstall same version | `apt-get install --reinstall` | files replaced, data kept | PASS | PASS |
-| Remove | `apt-get remove` | package files gone, data kept | unit/binary/cores removed; config kept | PASS |
-| Purge | `apt-get purge` | no package files | removed; user data kept | PASS |
-| System group after purge | — | — | `vrtvpn` remains by design | NOTE |
-| Reinstall after purge | `apt-get install ./…deb` | enabled, active, profile intact | PASS | PASS |
-| Service state on upgrade | preserved | stays `enabled`/`active` | PASS | PASS |
+`apt` refuses `libc6 (>= 2.39)`. The loader prints a weak-version warning. Not
+supported.
 
-## I. Not executed
+## K. Not executed
 
 | Item | Reason | Status |
 | --- | --- | --- |
-| Connection to a real VPN provider | no test server, credentials or subscription were available | BLOCKED |
-| Real DoH answers through a real proxy | fixture SOCKS cannot complete TLS to 1.1.1.1 | BLOCKED |
-| Hot profile switch between two remote servers | depends on real servers | BLOCKED |
-| Windows runtime behaviour | no Windows host; only cross-compilation | BLOCKED |
-| Long-running stability (> minutes), reconnect storms | out of scope for this pass | NOT RUN |
-| IPv6 uplink end-to-end | the VMs have no global IPv6 | PARTIAL |
-| Other distributions (Debian, Fedora) | not tested | NOT RUN |
+| Connection to a real VPN provider | no subscription/credentials | BLOCKED |
+| Live DoH answers through a real proxy | fixture SOCKS cannot complete TLS | BLOCKED |
+| Hot switch between two real servers | needs real servers | BLOCKED |
+| Windows runtime | no Windows host | BLOCKED |
+| IPv6 uplink end-to-end | VMs have no global IPv6 | PARTIAL |
+| Kill switch | not implemented, not advertised | NOT IMPLEMENTED |
+| Custom nftables coexist beyond a foreign table | tested with one foreign table only | PARTIAL |
 
 ## Conclusion
 
-The privileged Linux path is now verified on a real Ubuntu 24.04 installation:
-TUN creation, IPv4/IPv6 TCP and UDP, MTU from the profile, policy routing,
-nftables isolation, DNS redirection with zero port-53 egress, per-application
-DIRECT/TUNNEL/BLOCK with real processes (including Java), LAN reachability,
-rollback after client, core and daemon failures, systemd restart, upgrade and
-removal.
+On Ubuntu 26.10 the installed product passes the full privileged suite: TUN,
+IPv4/IPv6, DNS with zero uplink egress, per-application routing including Java,
+LAN reachability, crash recovery, service restart, upgrade and removal. The
+same artifact passes the suite on Ubuntu 24.04.
 
-Remaining gaps are explicit: no real VPN provider was contacted, the kill
-switch is not offered, and 22.04 is not supported despite working when forced.
-The Linux Edition is **not** certified end-to-end against a live VPN service.
+The Linux Edition is **not** certified against a live VPN service, because no
+provider was available. Kill switch, Xray TUN and scoped routes remain
+unimplemented and are not presented as available.
