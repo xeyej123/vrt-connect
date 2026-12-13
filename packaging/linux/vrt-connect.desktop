@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=VRT Connect
+Comment=Manage VPN connections and subscriptions
+Comment[ru]=VPN-подключения и подписки
+Exec=/usr/bin/vrt
+TryExec=/usr/bin/vrt
+Icon=vrt-connect
+Terminal=true
+Categories=Network;Security;
+Keywords=vpn;proxy;tunnel;
+Keywords[ru]=vpn;прокси;туннель;
+StartupNotify=false

@@ -1,0 +1,17 @@
+post_install() {
+  /usr/lib/vrt-connect/service-setup install
+}
+
+post_upgrade() {
+  /usr/lib/vrt-connect/service-setup upgrade
+}
+
+pre_remove() {
+  /usr/lib/vrt-connect/service-setup remove
+}
+
+post_remove() {
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+  fi
+}

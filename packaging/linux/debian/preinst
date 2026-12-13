@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = install ]; then
+    # dpkg supplies the previous version to postinst even after a prior remove.
+    install -d -m0700 /var/lib/vrt-connect-package
+    : > /var/lib/vrt-connect-package/fresh-install
+fi

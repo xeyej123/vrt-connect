@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    marker=/var/lib/vrt-connect-package/fresh-install
+    if [ -z "${2:-}" ] || [ -f "$marker" ]; then
+        /usr/lib/vrt-connect/service-setup install
+        rm -f "$marker"
+        rmdir /var/lib/vrt-connect-package 2>/dev/null || :
+    else
+        /usr/lib/vrt-connect/service-setup upgrade
+    fi
+fi

@@ -1,0 +1,64 @@
+#!/bin/sh
+# Used by package managers as root. A fresh install starts the listener and
+# grants the installing user access; upgrades preserve the existing state.
+set -eu
+
+unit=vrt-tunnel.service
+
+start_if_booted() {
+    if [ -d /run/systemd/system ]; then
+        if ! systemctl daemon-reload || ! systemctl start "$unit"; then
+            printf 'VRT Connect: %s could not be started; see the systemd journal.\n' "$unit" >&2
+        fi
+    fi
+}
+
+# The control socket is root:vrtvpn 0660. Adding the person who installed the
+# package is what makes the unprivileged client work; the group alone is not
+# membership. `usermod` only affects new sessions, so the message matters.
+add_client_user() {
+    if [ -n "${VRT_CLIENT_USER:-}" ]; then
+        user=$VRT_CLIENT_USER
+    elif [ -n "${SUDO_USER:-}" ]; then
+        user=$SUDO_USER
+    else
+        user=$(logname 2>/dev/null || true)
+    fi
+    [ -n "${user:-}" ] || return 0
+    [ "$user" = root ] && return 0
+    getent passwd "$user" >/dev/null 2>&1 || return 0
+    uid=$(id -u "$user" 2>/dev/null || echo 0)
+    [ "$uid" -ge 1000 ] || return 0
+    if id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx vrtvpn; then
+        return 0
+    fi
+    if usermod -aG vrtvpn "$user" 2>/dev/null; then
+        printf 'VRT Connect: added %s to the vrtvpn group. Sign out and back in before using TUN.\n' "$user" >&2
+    fi
+}
+
+case "${1:-}" in
+    install)
+        systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf
+        add_client_user
+        systemctl --root=/ enable "$unit"
+        start_if_booted
+        ;;
+    upgrade)
+        systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf
+        add_client_user
+        if systemctl --root=/ is-enabled --quiet "$unit"; then
+            start_if_booted
+        fi
+        ;;
+    remove)
+        if [ -d /run/systemd/system ]; then
+            systemctl stop "$unit"
+        fi
+        systemctl --root=/ disable "$unit"
+        ;;
+    *)
+        printf '%s\n' 'Usage: service-setup install|upgrade|remove' >&2
+        exit 2
+        ;;
+esac
