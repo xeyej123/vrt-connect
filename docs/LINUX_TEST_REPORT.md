@@ -20,6 +20,7 @@ bounds what could be executed. Nothing below is inferred from compilation.
 | TUI smoke | `script -qec 'vrt --data-dir …'` | renders Dashboard, quits cleanly with `q`, exit 0 |
 | Diagnostics | `vrt doctor` | real PASS/FAIL/WARN, exit 1 when issues exist |
 | Process discovery | `vrt apps --json` | 213 processes, 162 with resolved paths |
+| JRE-hosted process | `rmiregistry` then `vrt apps --json` | discovered `/usr/lib/jvm/java-25-openjdk-amd64/bin/rmiregistry` (PID, PPID, canonical path); absent after exit |
 | Split config validation | `vrt import` + `vrt check-split 1` | `{"config_valid": true, "rules": 1}` against sing-box 1.14.6 |
 | Daemon config | `cargo test -p vrt-core daemon_config_passes_the_core_checker` | daemon's post-processed config accepted by sing-box |
 | Xray proxy lifecycle | `cargo test -p vrt-core --test lifecycle` | pass with real Xray 26.11.9 |
@@ -70,6 +71,7 @@ bounds what could be executed. Nothing below is inferred from compilation.
 | `scripts/linux/test-tun.sh` | requires `unshare -Urnm`, unavailable on this host |
 | DNS leak measurement with real lookups | depends on the privileged TUN path |
 | Traffic through a real VPN server | no test servers/profiles, and no privileged net path |
+| Full live Minecraft/JVM rule | the image ships a JRE whose source launcher cannot compile (`release version N not supported`); a JRE-hosted process was verified instead, and the historical paths are covered by unit tests |
 | Clean-VM install/upgrade/uninstall | no root and no second VM |
 | Windows runtime behaviour | only cross-compilation was possible (no Windows host) |
 
