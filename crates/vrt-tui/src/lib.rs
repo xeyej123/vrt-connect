@@ -9,6 +9,13 @@ mod view;
 
 pub use tray::badge_colors as tray_badge_colors;
 
+/// One process-listing API for the application picker, implemented by the
+/// platform backend rather than the interface.
+#[cfg(target_os = "linux")]
+pub(crate) use vrt_core::linux::process::{ProcessInfo, list_processes};
+#[cfg(not(target_os = "linux"))]
+pub(crate) use vrt_network_windows::{ProcessInfo, list_processes};
+
 use std::{
     future::poll_fn,
     io,
@@ -904,9 +911,12 @@ mod tests {
                 assert_ne!(rendered, "?");
             }
         }
-        // The key hints advertise the new actions in both languages.
-        assert!(app.t(Text::ProfileKeys).contains('T') && app.t(Text::ProfileKeys).contains('H'));
+        // The key hints advertise the check actions; the tray is Windows-only.
+        assert!(app.t(Text::ProfileKeys).contains('T'));
+        assert!(!app.t(Text::ProfileKeys).contains("H Tray"));
+        assert_eq!(i18n::get(Language::En, Text::TrayKey), "H Tray");
         let ru = i18n::get(Language::Ru, Text::ProfileKeys);
-        assert!(ru.contains("Проверка") && ru.contains("трей"), "{ru}");
+        assert!(ru.contains("Проверка") && !ru.contains("трей"), "{ru}");
+        assert_eq!(i18n::get(Language::Ru, Text::TrayKey), "H В трей");
     }
 }

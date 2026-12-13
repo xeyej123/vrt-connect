@@ -934,13 +934,18 @@ mod tests {
 
     const UUID: &str = "b831381d-6324-4d53-ad4f-8cda48b30811";
 
+    #[cfg(windows)]
+    const APP_PATH: &str = r"C:\Apps\one.exe";
+    #[cfg(not(windows))]
+    const APP_PATH: &str = "/usr/bin/one";
+
     #[test]
     fn domain_preset_keeps_application_priority_and_uses_tunneled_dns() {
         let profile = parse_uri("socks://127.0.0.1:1080#domain-test").unwrap();
         let settings = vrt_config::AppSettings {
             split_mode: SplitMode::Include,
             split_rules: vec![vrt_config::SplitRule {
-                path: r"C:\Apps\one.exe".into(),
+                path: APP_PATH.into(),
                 action: RouteAction::Block,
                 enabled: true,
                 include_children: false,
@@ -1277,7 +1282,7 @@ mod tests {
         let profile = parse_uri("socks://127.0.0.1:1080#lan").unwrap();
         let settings = vrt_config::AppSettings {
             split_rules: vec![vrt_config::SplitRule {
-                path: r"C:\Apps\one.exe".into(),
+                path: APP_PATH.into(),
                 action: RouteAction::Block,
                 enabled: true,
                 include_children: false,

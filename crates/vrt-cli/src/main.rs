@@ -60,6 +60,7 @@ enum Command {
     /// Validate application split configuration with the installed sing-box binary.
     CheckSplit { profile: usize },
     /// Inspect the Windows route table or the best interface for a destination.
+    #[cfg(windows)]
     Routes {
         destination: Option<IpAddr>,
         #[arg(long, conflicts_with = "destination")]
@@ -81,6 +82,26 @@ enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     TrayPreview { dir: PathBuf },
+    /// Diagnose the Linux environment, VRT service, permissions and cores.
+    #[cfg(target_os = "linux")]
+    Doctor,
+    /// Request the current IPv4/IPv6 egress addresses from ipify.
+    #[cfg(target_os = "linux")]
+    PublicIp,
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    TunRecover,
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    TunDaemon {
+        #[arg(long, default_value = "/run/vrt-tunnel/control.sock")]
+        socket: PathBuf,
+        #[arg(
+            long,
+            default_value = "/usr/lib/vrt-connect/cores/sing-box/1.14.6/sing-box"
+        )]
+        engine: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -103,6 +124,35 @@ async fn main() -> std::process::ExitCode {
 async fn run(args: Args) -> Result<()> {
     let json_mode = args.json;
     match &args.command {
+        #[cfg(target_os = "linux")]
+        Some(Command::Doctor) => {
+            let report = vrt_core::linux::diagnostics().await;
+            if json_mode {
+                return emit(serde_json::to_value(&report)?, true);
+            }
+            print_diagnostics(&report);
+            if report.issues > 0 {
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        Some(Command::PublicIp) => {
+            return emit(vrt_core::linux::public_addresses().await?, json_mode);
+        }
+        #[cfg(target_os = "linux")]
+        Some(Command::TunRecover) => {
+            vrt_core::linux::tunnel::recover().await?;
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        Some(Command::TunDaemon { socket, engine }) => {
+            vrt_core::linux::tunnel::daemon(socket, engine).await?;
+            return Ok(());
+        }
+        #[cfg(windows)]
         Some(Command::Routes { destination, all }) => {
             return match destination {
                 Some(ip) => emit(
@@ -122,10 +172,11 @@ async fn run(args: Args) -> Result<()> {
             };
         }
         Some(Command::Apps) => {
-            return emit(
-                serde_json::to_value(vrt_network_windows::list_processes()?)?,
-                json_mode,
-            );
+            #[cfg(target_os = "linux")]
+            let apps = vrt_core::linux::process::list_processes()?;
+            #[cfg(not(target_os = "linux"))]
+            let apps = vrt_network_windows::list_processes()?;
+            return emit(serde_json::to_value(apps)?, json_mode);
         }
         #[cfg(windows)]
         Some(Command::AppTree { pid }) => {
@@ -221,9 +272,15 @@ async fn run(args: Args) -> Result<()> {
     if let Some(path) = &settings.core_paths.xray {
         manager.xray_exe = Some(path.into());
     }
+    #[cfg(target_os = "linux")]
+    manager.use_system_fallback();
     let local_dns = || {
         if settings.dns_mode == DnsMode::System {
-            vrt_network_windows::system_dns_servers()
+            #[cfg(target_os = "linux")]
+            let servers = vrt_core::linux::system_dns_servers();
+            #[cfg(not(target_os = "linux"))]
+            let servers = vrt_network_windows::system_dns_servers();
+            servers
         } else {
             Ok(Vec::new())
         }
@@ -388,10 +445,17 @@ async fn run(args: Args) -> Result<()> {
                     };
                     vrt_core::RunningCore::start_tun(profile, &settings, scoped).await?
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                {
+                    if !scoped.is_empty() {
+                        bail!("Linux TUN requires full system routing");
+                    }
+                    vrt_core::RunningCore::start_linux_tun(profile, &settings).await?
+                }
+                #[cfg(not(any(windows, target_os = "linux")))]
                 {
                     let _ = scoped;
-                    bail!("Wintun is available only on Windows");
+                    bail!("TUN is unavailable in this build");
                 }
             } else {
                 manager
@@ -535,6 +599,29 @@ fn subscription_error(error: vrt_subscriptions::store::StoreError) -> anyhow::Er
     match error {
         vrt_subscriptions::store::StoreError::Fetch(ref error) => anyhow::anyhow!("{error}"),
         _ => anyhow::anyhow!("subscription fetch or import failed"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn print_diagnostics(report: &vrt_core::linux::Diagnostics) {
+    use vrt_core::linux::Status;
+
+    println!("VRT CONNECT DIAGNOSTICS\n");
+    for check in &report.checks {
+        let tag = match check.status {
+            Status::Pass => "PASS",
+            Status::Warn => "WARN",
+            Status::Fail => "FAIL",
+        };
+        println!("[{tag}] {}: {}", check.name, check.detail);
+        if let Some(fix) = &check.fix {
+            println!("       → {fix}");
+        }
+    }
+    match report.issues {
+        0 => println!("\nSummary: no issues found."),
+        1 => println!("\nSummary: 1 issue found."),
+        n => println!("\nSummary: {n} issues found."),
     }
 }
 

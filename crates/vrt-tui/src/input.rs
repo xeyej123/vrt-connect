@@ -959,8 +959,7 @@ impl App {
         }
         self.dialog = Some(Dialog::Picker(Picker::Loading { path: None }));
         self.processes = Some(tokio::task::spawn_blocking(|| {
-            let mut list =
-                vrt_network_windows::list_processes().map_err(|_| Text::ProcessFailed)?;
+            let mut list = crate::list_processes().map_err(|_| Text::ProcessFailed)?;
             list.sort_by_cached_key(|p| (p.name.to_lowercase(), p.pid));
             Ok(list)
         }));
@@ -990,11 +989,7 @@ fn read_directory(path: &std::path::Path) -> io::Result<Vec<FileEntry>> {
             let entry = entry.ok()?;
             let directory = entry.file_type().ok()?.is_dir();
             let path = entry.path();
-            (directory
-                || path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("exe")))
-            .then(|| FileEntry {
+            (directory || is_executable(&path)).then(|| FileEntry {
                 path,
                 name: entry.file_name().to_string_lossy().into_owned(),
                 directory,
@@ -1014,6 +1009,22 @@ fn read_directory(path: &std::path::Path) -> io::Result<Vec<FileEntry>> {
     }
     Ok(entries)
 }
+
+/// Windows exposes executables by extension; Unix marks the mode bits.
+#[cfg(windows)]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+}
+
+#[cfg(not(windows))]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
 fn cycle<T: Copy + PartialEq>(values: &[T], current: &T, forward: bool) -> Option<T> {
     if values.is_empty() {
         return None;

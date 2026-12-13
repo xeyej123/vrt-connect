@@ -2,6 +2,8 @@ pub mod auto_select;
 pub mod backend;
 pub mod config_gen;
 pub mod latency;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod local_network;
 pub mod metrics;
 pub mod probe;

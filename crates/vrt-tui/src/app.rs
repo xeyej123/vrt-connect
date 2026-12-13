@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::ProcessInfo;
 use chrono::{DateTime, Local};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
@@ -18,7 +19,6 @@ use vrt_core::{
     metrics::{ConnectionSnapshot, MetricsClient, TrafficSnapshot, rates},
     probe::{ProbeCache, ProbeResult, ProbeUpdate, Prober},
 };
-use vrt_network_windows::ProcessInfo;
 use vrt_protocols::{Protocol, ServerProfile};
 use vrt_shell_windows::{Tray, TrayEvent, TrayLabels, TrayState};
 use vrt_subscriptions::{
@@ -1073,13 +1073,29 @@ impl App {
                     // in the TUI always requests the full system tunnel.
                     RunningCore::start_tun(&profile, &settings, Vec::new()).await
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
                 {
-                    return Err(Text::TunFailed);
+                    if profile.tls.insecure {
+                        return Err(Text::Insecure);
+                    }
+                    if settings.kill_switch {
+                        return Err(Text::KillSwitchUnavailable);
+                    }
+                    RunningCore::start_linux_tun(&profile, &settings).await
+                }
+                #[cfg(not(any(windows, target_os = "linux")))]
+                {
+                    return Err(Text::TunUnavailable);
                 }
             } else {
                 let dns = if settings.dns_mode == DnsMode::System {
-                    vrt_network_windows::system_dns_servers().map_err(|_| Text::StartFailed)?
+                    #[cfg(target_os = "linux")]
+                    let servers =
+                        vrt_core::linux::system_dns_servers().map_err(|_| Text::StartFailed)?;
+                    #[cfg(not(target_os = "linux"))]
+                    let servers =
+                        vrt_network_windows::system_dns_servers().map_err(|_| Text::StartFailed)?;
+                    servers
                 } else {
                     Vec::new()
                 };
@@ -1098,7 +1114,11 @@ impl App {
                 _ => Text::StartFailed,
             })?;
             let endpoint = if let Some(index) = core.interface_index() {
-                format!("Wintun · #{index}")
+                #[cfg(target_os = "linux")]
+                let endpoint = format!("TUN · #{index} · DNS → DoH");
+                #[cfg(not(target_os = "linux"))]
+                let endpoint = format!("Wintun · #{index}");
+                endpoint
             } else {
                 format!(
                     "SOCKS 127.0.0.1:{}   HTTP 127.0.0.1:{}",
@@ -1561,9 +1581,19 @@ fn tun_error(error: &io::Error) -> Text {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn tun_error(error: &io::Error) -> Text {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => Text::ServiceDenied,
+        io::ErrorKind::NotFound => Text::ServiceInactive,
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput => Text::TunLinuxSettings,
+        _ => Text::TunLinuxFailed,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn tun_error(_: &io::Error) -> Text {
-    Text::TunFailed
+    Text::TunUnavailable
 }
 
 fn finished<T>(task: &mut Option<JoinHandle<T>>) -> Option<JoinHandle<T>> {

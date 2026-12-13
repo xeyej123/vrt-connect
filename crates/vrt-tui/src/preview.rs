@@ -238,7 +238,7 @@ fn preview_dialog(ch: char) -> Option<Dialog> {
             table: TableState::default().with_selected(Some(0)),
         })),
         'p' => Some(Dialog::Picker(Picker::Processes {
-            entries: vec![vrt_network_windows::process::ProcessInfo {
+            entries: vec![crate::ProcessInfo {
                 pid: 123,
                 parent_pid: 1,
                 name: "javaw.exe".into(),

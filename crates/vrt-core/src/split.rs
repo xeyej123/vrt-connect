@@ -11,7 +11,7 @@ pub struct CompiledSplit {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SplitError {
-    #[error("enabled application rule {0} requires a drive-qualified Windows executable path")]
+    #[error("enabled application rule {0} requires an absolute executable path")]
     Path(usize),
     #[error("enabled application rule {0} requires process ancestry matching")]
     Ancestry(usize),
@@ -30,6 +30,9 @@ pub fn compile_split_rules(mode: SplitMode, rules: &[SplitRule]) -> CompiledSpli
     };
     for (i, rule) in rules.iter().enumerate().filter(|(_, rule)| rule.enabled) {
         let path = clean_exe_path(&rule.path);
+        // System rules may name a symlink (e.g. /usr/bin/java); sing-box
+        // compares against the resolved /proc/<pid>/exe target on Linux.
+        let path = resolve_path(path);
         let error = if rule.include_children {
             Some(SplitError::Ancestry(i + 1))
         } else if !is_full_exe_path(&path) {
@@ -41,9 +44,13 @@ pub fn compile_split_rules(mode: SplitMode, rules: &[SplitRule]) -> CompiledSpli
             out.unsupported = Some(error);
             return out;
         }
-        // sing-box's exact process_path matcher is case-sensitive. Quote the
-        // Windows path as a literal and anchor both ends of the Go regexp.
-        let mut pattern = String::from("(?i)^");
+        let mut pattern = String::new();
+        if cfg!(windows) {
+            // sing-box's exact process_path matcher is case-sensitive while
+            // Windows paths are not.
+            pattern.push_str("(?i)");
+        }
+        pattern.push('^');
         for ch in path.chars() {
             if r"\.+*?()|[]{}^$".contains(ch) {
                 pattern.push('\\');
@@ -68,6 +75,7 @@ pub fn compile_split_rules(mode: SplitMode, rules: &[SplitRule]) -> CompiledSpli
     out
 }
 
+#[cfg(windows)]
 fn is_full_exe_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     bytes.len() > 7
@@ -82,6 +90,36 @@ fn is_full_exe_path(path: &str) -> bool {
             .all(|part| !part.is_empty() && !part.ends_with(['.', ' ']))
 }
 
+#[cfg(not(windows))]
+fn is_full_exe_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() > 1
+        && !path.ends_with('/')
+        && !path
+            .chars()
+            .any(|ch| ch.is_control() || ch == '\\' || ch == '\0')
+        && path
+            .split('/')
+            .skip(1)
+            .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains('\0'))
+}
+
+/// Resolve symlinks so rules written against `/usr/bin/java` match the
+/// resolved executable the kernel reports. Non-existent paths are kept
+/// verbatim so rules can be prepared before an application is installed.
+#[cfg(not(windows))]
+fn resolve_path(path: String) -> String {
+    match std::fs::canonicalize(&path) {
+        Ok(resolved) => resolved.to_string_lossy().into_owned(),
+        Err(_) => path,
+    }
+}
+
+#[cfg(windows)]
+fn resolve_path(path: String) -> String {
+    path
+}
+
 /// Effective action for a process under the current mode, given matched rules.
 pub fn effective_action(mode: SplitMode, matched: Option<RouteAction>) -> RouteAction {
     match matched {
@@ -93,23 +131,37 @@ pub fn effective_action(mode: SplitMode, matched: Option<RouteAction>) -> RouteA
     }
 }
 
-/// Normalize a Windows executable path for rule matching:
-/// lowercase, backslashes, no `\??\` NT prefix, no surrounding quotes.
+/// Normalize an executable path for rule matching: on Windows lowercase,
+/// backslashes and no `\??\` NT prefix; on Unix strip the kernel's
+/// ` (deleted)` marker and surrounding quotes, keeping case.
 pub fn normalize_exe_path(path: &str) -> String {
-    clean_exe_path(path).to_lowercase()
+    let cleaned = clean_exe_path(path);
+    if cfg!(windows) {
+        cleaned.to_lowercase()
+    } else {
+        cleaned
+    }
 }
 
 fn clean_exe_path(path: &str) -> String {
     let p = path.trim().trim_matches('"');
-    let p = p
-        .strip_prefix(r"\??\")
-        .or_else(|| p.strip_prefix(r"\\?\"))
-        .unwrap_or(p);
-    p.replace('/', "\\")
+    #[cfg(windows)]
+    {
+        let p = p
+            .strip_prefix(r"\??\")
+            .or_else(|| p.strip_prefix(r"\\?\"))
+            .unwrap_or(p);
+        p.replace('/', "\\")
+    }
+    #[cfg(not(windows))]
+    {
+        p.strip_suffix(" (deleted)").unwrap_or(p).to_owned()
+    }
 }
 
 /// Match a process path against a rule. Bare image names only match when the
 /// rule explicitly opts in via a `*\name.exe` pattern; plain names never match.
+#[cfg(windows)]
 pub fn rule_matches(rule: &SplitRule, process_path: &str) -> bool {
     if !rule.enabled {
         return false;
@@ -122,6 +174,17 @@ pub fn rule_matches(rule: &SplitRule, process_path: &str) -> bool {
         // Full-path rules only: a bare image name must never match anything.
         rp.contains('\\') && rp == pp
     }
+}
+
+/// Unix paths are case-sensitive and absolute-only.
+#[cfg(not(windows))]
+pub fn rule_matches(rule: &SplitRule, process_path: &str) -> bool {
+    if !rule.enabled {
+        return false;
+    }
+    let rp = clean_exe_path(&rule.path);
+    let pp = clean_exe_path(process_path);
+    rp.starts_with('/') && rp == pp
 }
 
 #[cfg(test)]
@@ -138,11 +201,80 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn full_path_match_case_insensitive() {
         let r = rule(r"C:\Program Files\Java\bin\javaw.exe", RouteAction::Direct);
         assert!(rule_matches(&r, r"c:\program files\java\bin\JAVAW.EXE"));
         assert!(!rule_matches(&r, r"D:\other\javaw.exe"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_paths_are_case_sensitive() {
+        let r = rule("/usr/bin/Java", RouteAction::Direct);
+        assert!(rule_matches(&r, "/usr/bin/Java"));
+        assert!(!rule_matches(&r, "/usr/bin/java"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_rejects_relative_and_unsafe_paths() {
+        for bad in [
+            "java",
+            "./java",
+            "/usr/bin/../java",
+            "//x",
+            "/usr/bin/",
+            r"C:\x.exe",
+        ] {
+            assert!(
+                !is_full_exe_path(bad),
+                "{bad} must be rejected as an application path"
+            );
+        }
+        for good in ["/usr/bin/java", "/opt/My App/app", "/snap/x/1/usr/lib/y"] {
+            assert!(is_full_exe_path(good), "{good} must be accepted");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn deleted_binary_still_matches_after_upgrade() {
+        let r = rule("/usr/lib/jvm/java/bin/java", RouteAction::Tunnel);
+        assert!(rule_matches(&r, "/usr/lib/jvm/java/bin/java (deleted)"));
+        let compiled = compile_split_rules(SplitMode::Include, &[r]);
+        assert_eq!(compiled.rules[0]["inbound"], "tun-in");
+        let pattern = compiled.rules[0]["process_path_regex"][0].as_str().unwrap();
+        assert!(
+            pattern.starts_with("^/usr/lib/jvm/java/bin/java$"),
+            "{pattern}"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn minecraft_launchers_are_distinguished_by_their_jre() {
+        // Historical paths from the Linux TLauncher/Minecraft report. They are
+        // examples, not configuration: matching must work for any JRE path.
+        let launcher = "/usr/lib/jvm/java-21-openjdk-amd64/bin/java";
+        let minecraft =
+            "/home/user/.tlauncher/mojang_jre/java-runtime-delta/linux/java-runtime-delta/bin/java";
+        let rules = [
+            rule(launcher, RouteAction::Direct),
+            rule(minecraft, RouteAction::Tunnel),
+        ];
+        let compiled = compile_split_rules(SplitMode::Include, &rules);
+        assert_eq!(compiled.error(), None);
+        assert_eq!(compiled.rules.len(), 2);
+        assert_eq!(compiled.rules[0]["outbound"], "direct");
+        assert_eq!(compiled.rules[1]["outbound"], "proxy");
+        // Each rule only matches its own JRE: the two `java` binaries differ.
+        assert!(rule_matches(&rules[0], launcher));
+        assert!(!rule_matches(&rules[0], minecraft));
+        assert!(rule_matches(&rules[1], minecraft));
+        assert!(!rule_matches(&rules[1], launcher));
+        assert!(!rule_matches(&rules[1], "/usr/bin/java"));
     }
 
     #[test]
@@ -152,6 +284,7 @@ mod tests {
         assert!(!rule_matches(&r, "javaw.exe"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn explicit_wildcard_suffix_matches() {
         let r = rule(r"*\bin\javaw.exe", RouteAction::Direct);
@@ -159,6 +292,7 @@ mod tests {
         assert!(!rule_matches(&r, r"C:\evil\javaw.exe"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn nt_prefix_and_slashes_normalized() {
         let r = rule(r"C:/Games/Minecraft/java.exe", RouteAction::Direct);
@@ -191,6 +325,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn app_rules_use_literal_paths_and_first_match_order() {
         let rules = [

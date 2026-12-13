@@ -3,6 +3,7 @@ use vrt_config::Language;
 macro_rules! translations {
     ($($key:ident => ($en:literal, $ru:literal)),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[allow(dead_code)]
         pub enum Text { $($key),+ }
 
         pub fn get(lang: Language, text: Text) -> &'static str {
@@ -37,10 +38,14 @@ translations! {
     CoreMissing => ("Selected core executable was not found.", "Исполняемый файл выбранного ядра не найден."),
     CoreRejected => ("The core rejected these settings or this profile.", "Ядро отклонило настройки или профиль."),
     RequiresTun => ("Application rules require TUN mode.", "Для правил приложений нужен режим TUN."),
-    TunFailed => ("TUN unavailable. Check the VRT Windows service and competing VPN routes.", "TUN недоступен. Проверьте службу VRT и маршруты других VPN."),
-    ServiceMissing => ("The VRT Windows service is not installed.", "Служба VRT для Windows не установлена."),
+    TunFailed => ("TUN unavailable. Check the VRT service and competing VPN routes.", "TUN недоступен. Проверьте службу VRT и маршруты других VPN."),
+    TunLinuxFailed => ("Linux TUN could not start. Check the VRT service journal.", "Linux TUN не запущен. Проверьте журнал службы VRT."),
+    TunLinuxSettings => ("Linux TUN needs sing-box and cannot use Xray TUN or scoped routes.", "Linux TUN требует sing-box и не поддерживает Xray TUN и адресные маршруты."),
+    TunUnavailable => ("TUN is unavailable in this build. Select Local SOCKS to connect.", "В этой сборке режим TUN недоступен. Для подключения выберите локальный прокси."),
+    ServiceInactive => ("The VRT service is not running.", "Служба VRT не запущена."),
+    ServiceMissing => ("The VRT service is not installed.", "Служба VRT не установлена."),
     ServiceCancelled => ("Windows elevation was cancelled.", "Запрос прав администратора отменён."),
-    ServiceDenied => ("Windows denied access to the VRT service.", "Windows отказала в доступе к службе VRT."),
+    ServiceDenied => ("Access to the VRT service was denied.", "В доступе к службе VRT отказано."),
     ServiceStartFailed => ("Windows could not start the VRT service.", "Windows не смогла запустить службу VRT."),
     ServiceTimeout => ("The VRT service did not respond. Check for another VRT session.", "Служба VRT не ответила. Проверьте, нет ли другого сеанса VRT."),
     RouteConflict => ("Windows selected another route. Full TUN cannot start with the current routes.", "Windows выбрала другой маршрут. Полный TUN недоступен с текущими маршрутами."),
@@ -148,7 +153,7 @@ translations! {
     Unsupported => ("Unsupported", "Не поддерживается"),
     ChildNote => ("The current core cannot match a parent process. Use exact executable paths.", "Ядро не сопоставляет родительский процесс. Указывайте точные пути к EXE."),
     RuleKeys => ("Tab Field   ←/→ Change action   Enter Save   Esc Cancel", "Tab Поле   ←/→ Действие   Enter Сохранить   Esc Отмена"),
-    InvalidPath => ("Enter a full .exe path with a drive letter.", "Укажите полный путь к EXE с буквой диска."),
+    InvalidPath => ("Enter a full executable path, for example C:\\Apps\\app.exe or /usr/bin/app.", "Укажите полный путь к исполняемому файлу, например C:\\Apps\\app.exe или /usr/bin/app."),
     ClearChildren => ("X Clear the unsupported child-process flag", "X Снять неподдерживаемый флаг дочерних процессов"),
     DuplicateRule => ("A rule already exists for this executable.", "Правило для этого EXE уже существует."),
     RuleSaved => ("Application rule saved", "Правило приложения сохранено"),
@@ -203,8 +208,9 @@ translations! {
     Reconnect => ("Changes apply on the next connection.", "Изменения вступят в силу при следующем подключении."),
     InvalidValue => ("This value is invalid or out of range.", "Значение недопустимо или вне диапазона."),
     ThemeFailed => ("Could not load the theme. Using the default.", "Не удалось загрузить тему. Включена стандартная."),
-    DashboardKeys => ("Enter/C Connect   D Disconnect   M Mode   P Check   T Check all   H Tray", "Enter/C Подключить   D Отключить   M Режим   P Проверка   T Все   H В трей"),
-    ProfileKeys => ("Enter Select/Switch   Space Group   N Rename   G Flags   / Search   F Protocol   S Sort   P Check   T Check all   H Tray", "Enter Выбрать/сменить   Пробел Группа   N Переименовать   G Флаги   / Поиск   F Протокол   S Сортировка   P Проверка   T Все   H В трей"),
+    TrayKey => ("H Tray", "H В трей"),
+    DashboardKeys => ("Enter/C Connect   D Disconnect   M Mode   P Check   T Check all", "Enter/C Подключить   D Отключить   M Режим   P Проверка   T Все"),
+    ProfileKeys => ("Enter Select/Switch   Space Group   N Rename   G Flags   / Search   F Protocol   S Sort   P Check   T Check all", "Enter Выбрать/сменить   Пробел Группа   N Переименовать   G Флаги   / Поиск   F Протокол   S Сортировка   P Проверка   T Все"),
     SubscriptionKeys => ("A Add   R Refresh   N Rename   Del Remove", "A Добавить   R Обновить   N Переименовать   Del Удалить"),
     SplitKeys => ("A Browse   I Path   P Processes   E Edit   Space Toggle   M Mode   Del Remove", "A Файлы   I Путь   P Процессы   E Правка   Пробел Вкл/выкл   M Режим   Del Удалить"),
     DomainKeys => ("I Add   E Edit   Space Action   Del Remove", "I Добавить   E Правка   Пробел Действие   Del Удалить"),

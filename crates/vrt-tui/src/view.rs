@@ -295,13 +295,20 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, app: &App, c: Colors, tall: boo
         |(level, message)| Line::styled(app.t(message), Style::default().fg(c.level(level))),
     );
     let line = |y| Rect::new(area.x, y, area.width, 1);
+    let base = if app.page == Page::Split && app.split_domains {
+        Text::DomainKeys
+    } else {
+        app.page.keys()
+    };
+    let mut keys = app.t(base).to_owned();
+    // The notification-area tray exists only in the Windows session.
+    #[cfg(windows)]
+    {
+        keys.push_str("   ");
+        keys.push_str(app.t(Text::TrayKey));
+    }
     frame.render_widget(
-        Paragraph::new(app.t(if app.page == Page::Split && app.split_domains {
-            Text::DomainKeys
-        } else {
-            app.page.keys()
-        }))
-        .style(Style::default().fg(c.accent)),
+        Paragraph::new(keys).style(Style::default().fg(c.accent)),
         line(area.y),
     );
     let [left, version] = Layout::horizontal([C::Min(0), C::Length(VERSION.len() as u16 + 2)])
