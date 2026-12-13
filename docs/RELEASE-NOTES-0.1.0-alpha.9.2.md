@@ -180,9 +180,9 @@ vrt
 
 ## Ссылки
 
-- [Установка](../docs/LINUX_INSTALLATION.md)
-- [Архитектура](../docs/LINUX_ARCHITECTURE.md)
-- [Split tunneling](../docs/LINUX_SPLIT_TUNNELING.md)
-- [Диагностика](../docs/LINUX_TROUBLESHOOTING.md)
-- [Отчёт о тестах](../docs/LINUX_TEST_REPORT.md)
-- [Changelog](../CHANGELOG.md)
+- [Установка](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/docs/LINUX_INSTALLATION.md)
+- [Архитектура](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/docs/LINUX_ARCHITECTURE.md)
+- [Split tunneling](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/docs/LINUX_SPLIT_TUNNELING.md)
+- [Диагностика](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/docs/LINUX_TROUBLESHOOTING.md)
+- [Отчёт о тестах](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/docs/LINUX_TEST_REPORT.md)
+- [Changelog](https://github.com/xeyej123/vrt-connect/blob/linux/ubuntu/CHANGELOG.md)
