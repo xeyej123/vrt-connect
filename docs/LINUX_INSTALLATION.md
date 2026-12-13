@@ -33,7 +33,7 @@ and Arch packages use the same files and maintainer scripts.
 ## From a Debian package
 
 ```sh
-sudo apt install ./vrt-connect_0.1.0~alpha.9.2_amd64.deb
+sudo apt install ./vrt-connect_0.1.0.alpha.9.2_amd64.deb
 ```
 
 The package:

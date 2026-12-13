@@ -117,7 +117,7 @@ Windows-сборки и теги не изменялись.
 ## Установка
 
 ```sh
-sudo apt install ./vrt-connect_0.1.0~alpha.9.2_amd64.deb
+sudo apt install ./vrt-connect_0.1.0.alpha.9.2_amd64.deb
 vrt doctor
 vrt
 ```
@@ -176,7 +176,10 @@ vrt
   TUI и `vrt --version`. Форматы записи эквивалентны: DEB и RPM используют
   `0.1.0~alpha.9.2` (tilde задаёт порядок предварительной версии), Arch —
   `0.1.0alpha.9.2` (Arch не допускает `-` в `pkgver`), AppImage и portable —
-  `0.1.0-alpha.9.2`.
+  `0.1.0-alpha.9.2`. GitHub заменяет `~` в именах приложенных файлов на `.`:
+  опубликованные DEB/RPM называются `vrt-connect_0.1.0.alpha.9.2_amd64.deb` и
+  `vrt-connect-linux-0.1.0.alpha.9.2-1.x86_64.rpm`; внутри пакета версия
+  остаётся `0.1.0~alpha.9.2`.
 
 ## Ссылки
 

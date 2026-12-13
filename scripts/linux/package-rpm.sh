@@ -134,6 +134,7 @@ cp "$spec" "$top/SPECS/"
 mkdir -p "$out"
 package=$(find "$top/RPMS" -name '*.rpm' -type f | head -n 1)
 [ -n "$package" ] || { echo "rpmbuild produced no package" >&2; exit 1; }
-final="$out/$(basename "$package")"
+file_name=$(basename "$package" | tr '~' '.')
+final="$out/$file_name"
 cp "$package" "$final"
 printf '%s\n' "$final"

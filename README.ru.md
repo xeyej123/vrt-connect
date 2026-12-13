@@ -23,7 +23,7 @@
 
 ### Linux Edition x86_64
 
-[DEB](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect_0.1.0~alpha.9.2_amd64.deb) · [RPM](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0~alpha.9.2-1.x86_64.rpm) · [Arch](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0alpha.9.2-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage) · [Portable](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0-alpha.9.2-x86_64.tar.gz) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/SHA256SUMS) · [Страница релиза](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.9.2-linux)
+[DEB](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect_0.1.0.alpha.9.2_amd64.deb) · [RPM](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0.alpha.9.2-1.x86_64.rpm) · [Arch](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0alpha.9.2-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage) · [Portable](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0-alpha.9.2-x86_64.tar.gz) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/SHA256SUMS) · [Страница релиза](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.9.2-linux)
 
 Документы Linux Edition: [Установка](docs/LINUX_INSTALLATION.md) · [Архитектура](docs/LINUX_ARCHITECTURE.md) · [Split tunneling](docs/LINUX_SPLIT_TUNNELING.md) · [Диагностика](docs/LINUX_TROUBLESHOOTING.md) · [Отчёт о тестах](docs/LINUX_TEST_REPORT.md)
 
@@ -70,7 +70,7 @@ VRT импортирует поддерживаемые URI-ссылки, спи
 ### Linux Edition
 
 ```sh
-sudo apt install ./vrt-connect_0.1.0~alpha.9.2_amd64.deb
+sudo apt install ./vrt-connect_0.1.0.alpha.9.2_amd64.deb
 vrt doctor
 vrt                    # TUI
 ```

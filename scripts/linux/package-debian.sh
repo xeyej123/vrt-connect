@@ -136,6 +136,7 @@ EOF
 ( cd "$stage" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums )
 
 mkdir -p "$out"
-package="$out/vrt-connect_${deb_version}_${arch}.deb"
+file_version=$(printf '%s' "$deb_version" | tr '~' '.')
+package="$out/vrt-connect_${file_version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$package" >/dev/null
 printf '%s\n' "$package"

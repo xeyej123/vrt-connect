@@ -23,7 +23,7 @@ Pre-release software: Windows `v0.1.0-alpha.8`, Linux Edition `v0.1.0-alpha.9.2`
 
 ### Linux Edition x86_64
 
-[DEB](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect_0.1.0~alpha.9.2_amd64.deb) · [RPM](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0~alpha.9.2-1.x86_64.rpm) · [Arch](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0alpha.9.2-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage) · [Portable](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0-alpha.9.2-x86_64.tar.gz) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/SHA256SUMS) · [Release page](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.9.2-linux)
+[DEB](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect_0.1.0.alpha.9.2_amd64.deb) · [RPM](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0.alpha.9.2-1.x86_64.rpm) · [Arch](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0alpha.9.2-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/VRT-Connect-0.1.0-alpha.9.2-x86_64.AppImage) · [Portable](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/vrt-connect-linux-0.1.0-alpha.9.2-x86_64.tar.gz) · [SHA256SUMS](https://github.com/xeyej123/vrt-connect/releases/download/v0.1.0-alpha.9.2-linux/SHA256SUMS) · [Release page](https://github.com/xeyej123/vrt-connect/releases/tag/v0.1.0-alpha.9.2-linux)
 
 Linux Edition documents: [Installation](docs/LINUX_INSTALLATION.md) · [Architecture](docs/LINUX_ARCHITECTURE.md) · [Split tunneling](docs/LINUX_SPLIT_TUNNELING.md) · [Troubleshooting](docs/LINUX_TROUBLESHOOTING.md) · [Test report](docs/LINUX_TEST_REPORT.md)
 
@@ -70,7 +70,7 @@ The installer updates the existing Windows installation. The portable ZIP contai
 ### Linux Edition
 
 ```sh
-sudo apt install ./vrt-connect_0.1.0~alpha.9.2_amd64.deb
+sudo apt install ./vrt-connect_0.1.0.alpha.9.2_amd64.deb
 vrt doctor
 vrt                    # TUI
 ```
