@@ -5,6 +5,8 @@ if [ "$#" -ne 2 ]; then
     exit 2
 fi
 test_script=$(dirname "$(realpath "$0")")/test-tun.py
+peer_script=$(dirname "$(realpath "$0")")/peer.py
+export peer_script
 exec unshare -Urnm sh -eu -c '
     mount -t tmpfs tmpfs /run
     mkdir /run/vrt-tunnel
@@ -26,7 +28,7 @@ exec unshare -Urnm sh -eu -c '
         ip addr add 192.0.2.21/30 dev vrt-peer
         ip addr add 10.20.30.21/24 dev vrt-peer
         ip link set vrt-peer up
-        exec python3 -m http.server 18500 --bind 0.0.0.0 --directory /run
+        exec python3 "$peer_script" 18500
     " >/dev/null 2>&1 &
     peer=$!
     trap "kill $peer 2>/dev/null || true; wait $peer 2>/dev/null || true" EXIT

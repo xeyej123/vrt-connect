@@ -672,6 +672,36 @@ mod tests {
         }
     }
 
+    async fn rejection(profile: &ServerProfile, settings: &AppSettings) -> io::Error {
+        match Active::connect(profile, settings).await {
+            Ok(_) => panic!("connection must be refused"),
+            Err(error) => error,
+        }
+    }
+
+    #[tokio::test]
+    async fn linux_rejects_unimplemented_tun_modes_before_connecting() {
+        let profile = vrt_protocols::uri::parse_uri("socks://127.0.0.1:1080#t").unwrap();
+        let mut settings = AppSettings::default();
+
+        settings.preferred_core = Some("xray".into());
+        let error = rejection(&profile, &settings).await;
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("Xray TUN"));
+
+        settings.preferred_core = None;
+        settings.tun_route_targets = vec!["1.1.1.1".parse().unwrap()];
+        let error = rejection(&profile, &settings).await;
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("whole system"));
+
+        settings.tun_route_targets.clear();
+        let mut insecure = profile.clone();
+        insecure.tls.insecure = true;
+        let error = rejection(&insecure, &settings).await;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
     #[test]
     fn generated_config_carries_tun_identity_and_application_rules() {
         let parsed = config(

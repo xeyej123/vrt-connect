@@ -196,28 +196,38 @@ with tempfile.TemporaryDirectory() as root:
         until = time.monotonic() + 3
         while not socket_path.exists() and time.monotonic() < until:
             time.sleep(0.025)
+        started = time.monotonic()
         with sp.Popen([*cli, "run", "1", "--tun"], stdout=sp.PIPE, text=True) as client:
             try:
                 status = recvline(client)
+                connect_ms = (time.monotonic() - started) * 1000
                 assert status["status"] == "tun_running", status
+                rss_kb = 0
+                try:
+                    for line in Path(f"/proc/{status['pid']}/status").read_text().splitlines():
+                        if line.startswith("VmRSS:"):
+                            rss_kb = int(line.split()[1])
+                except OSError:
+                    pass
+                print(f"timings: connect {connect_ms:.0f} ms, sing-box RSS {rss_kb / 1024:.1f} MiB")
 
                 tunneled = body(run_client(apps["tunnel"], PEER, PORT))
                 assert "T" in tunneled, f"TUNNEL app went to the wrong path: {tunneled!r}"
                 print("TUNNEL rule: process traffic left through the VPN")
 
                 direct = body(run_client(apps["direct"], PEER, PORT))
-                assert "Directory listing" in direct, (
+                assert "DIRECT" in direct, (
                     f"DIRECT app went to the wrong path: {direct!r}"
                 )
                 print("DIRECT rule: process traffic reached the peer directly")
 
                 blocked = body(run_client(apps["block"], PEER, PORT))
-                assert "T" not in blocked and "Directory listing" not in blocked, blocked
+                assert "T" not in blocked and "DIRECT" not in blocked, blocked
                 print("BLOCK rule: process traffic was rejected")
 
                 # Unlisted processes follow the Include default (direct).
                 default = body(run_client(apps["default"], PEER, PORT))
-                assert "Directory listing" in default, f"default path wrong: {default!r}"
+                assert "DIRECT" in default, f"default path wrong: {default!r}"
                 print("Include default: unlisted process stayed direct")
 
                 # IPv6 destination through the same process rule.
@@ -247,7 +257,7 @@ with tempfile.TemporaryDirectory() as root:
                     java_tunnel = run_java(jres[0], classes, PEER, PORT)
                     assert "T" in java_tunnel.stdout, java_tunnel
                     java_direct = run_java(jres[1], classes, PEER, PORT)
-                    assert "Directory listing" in java_direct.stdout, java_direct
+                    assert "DIRECT" in java_direct.stdout, java_direct
                     print("Java: one JRE tunnelled, a second JRE stayed direct")
                 else:
                     print("SKIP: Java check needs javac and two JRE installations")
@@ -273,8 +283,10 @@ with tempfile.TemporaryDirectory() as root:
                 else:
                     print("SKIP: tcpdump is unavailable, DNS egress not measured")
 
+                stopped = time.monotonic()
                 client.send_signal(signal.SIGINT)
                 assert client.wait(timeout=10) == 0
+                print(f"timings: disconnect {(time.monotonic() - stopped) * 1000:.0f} ms")
             finally:
                 if client.poll() is None:
                     client.kill()

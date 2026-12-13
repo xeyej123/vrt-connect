@@ -882,27 +882,32 @@ impl App {
     }
 
     /// Start the notification-area icon. Called once before the first draw.
+    /// The notification area only exists in a Windows desktop session, so on
+    /// other platforms there is nothing to start and nothing to report.
     pub fn init_tray(&mut self) {
-        if !self.settings.tray_enabled || self.tray.is_some() {
-            return;
-        }
-        match Tray::spawn(
-            self.tray_labels(),
-            badge_colors(&self.theme.palette),
-            self.settings.tray_minimize_to_tray,
-        ) {
-            Ok((tray, events)) => {
-                match vrt_shell_windows::detect_terminal() {
-                    Some(window) => tray.set_target(Some(window.raw())),
-                    None => self.event(Level::Info, Text::TrayHostLimited),
-                }
-                self.tray_pushed = None;
-                self.tray = Some(tray);
-                self.tray_events = Some(events);
+        #[cfg(windows)]
+        {
+            if !self.settings.tray_enabled || self.tray.is_some() {
+                return;
             }
-            Err(error) => {
-                tracing::debug!(error = %error, "the notification area is unavailable");
-                self.event(Level::Warn, Text::TrayUnavailable);
+            match Tray::spawn(
+                self.tray_labels(),
+                badge_colors(&self.theme.palette),
+                self.settings.tray_minimize_to_tray,
+            ) {
+                Ok((tray, events)) => {
+                    match vrt_shell_windows::detect_terminal() {
+                        Some(window) => tray.set_target(Some(window.raw())),
+                        None => self.event(Level::Info, Text::TrayHostLimited),
+                    }
+                    self.tray_pushed = None;
+                    self.tray = Some(tray);
+                    self.tray_events = Some(events);
+                }
+                Err(error) => {
+                    tracing::debug!(error = %error, "the notification area is unavailable");
+                    self.event(Level::Warn, Text::TrayUnavailable);
+                }
             }
         }
     }

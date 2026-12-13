@@ -112,9 +112,9 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                             sock.sendto(b"hello-udp-tun", (addr, 18444))
                             assert sock.recv(32) == b"hello-udp-tun"
                     if failure == "domains":
-                        for host, result in (("test.ru", b"Directory listing"),
-                                             ("test.xn--p1ai", b"Directory listing"),
-                                             ("test.su", b"Directory listing"),
+                        for host, result in (("test.ru", b"DIRECT"),
+                                             ("test.xn--p1ai", b"DIRECT"),
+                                             ("test.su", b"DIRECT"),
                                              ("tunnel.test.ru", b"T"),
                                              ("block.test.ru", None)):
                             try:
@@ -135,7 +135,8 @@ with tempfile.TemporaryDirectory() as root, socketserver.ThreadingTCPServer(("12
                         print("MTU 1420 from settings applied to vrtvpn0")
                         with socket.create_connection(("10.20.30.21", 18500), timeout=3) as lan:
                             lan.sendall(b"GET / HTTP/1.0\r\nHost: lan\r\n\r\n")
-                            assert b"Directory listing" in lan.recv(4096)
+                            reply = lan.recv(4096)
+                            assert b"DIRECT" in reply, reply[:120]
                         print("private destination stayed direct (LAN reachable)")
                         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stub:
                             query = bytes.fromhex("123401000001000000000000076578616d706c6503636f6d0000010001")

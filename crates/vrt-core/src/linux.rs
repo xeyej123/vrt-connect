@@ -46,6 +46,14 @@ pub enum Status {
     Fail,
 }
 
+/// What the suggested remediation needs from the operator.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct Requires {
+    pub root: bool,
+    pub relogin: bool,
+    pub restart_service: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
     pub name: &'static str,
@@ -55,6 +63,8 @@ pub struct Check {
     /// Safe remediation, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Requires>,
 }
 
 impl Check {
@@ -64,6 +74,7 @@ impl Check {
             status: Status::Pass,
             detail: detail.into(),
             fix: None,
+            requires: None,
         }
     }
 
@@ -73,6 +84,7 @@ impl Check {
             status: Status::Warn,
             detail: detail.into(),
             fix: Some(fix.into()),
+            requires: None,
         }
     }
 
@@ -82,7 +94,25 @@ impl Check {
             status: Status::Fail,
             detail: detail.into(),
             fix: Some(fix.into()),
+            requires: None,
         }
+    }
+
+    fn root(mut self) -> Self {
+        self.requires.get_or_insert_with(Requires::default).root = true;
+        self
+    }
+
+    fn relogin(mut self) -> Self {
+        self.requires.get_or_insert_with(Requires::default).relogin = true;
+        self
+    }
+
+    fn restart(mut self) -> Self {
+        self.requires
+            .get_or_insert_with(Requires::default)
+            .restart_service = true;
+        self
     }
 }
 
@@ -99,6 +129,11 @@ pub async fn diagnostics() -> Diagnostics {
     let field = |key: &str| release_field(&release, key);
 
     checks.push(Check::pass(
+        "VRT version",
+        env!("CARGO_PKG_VERSION").to_string(),
+    ));
+
+    checks.push(Check::pass(
         "Linux environment",
         format!(
             "{} {} · {}",
@@ -107,6 +142,15 @@ pub async fn diagnostics() -> Diagnostics {
             kernel_release(),
         ),
     ));
+
+    checks.push(match glibc_version().await {
+        Some(version) => Check::pass("glibc", version),
+        None => Check::warn(
+            "glibc",
+            "version not reported by ldd",
+            "check that glibc is installed; VRT needs 2.39 or newer",
+        ),
+    });
 
     let systemd = Path::new("/run/systemd/system").is_dir();
     if systemd {
@@ -122,16 +166,24 @@ pub async fn diagnostics() -> Diagnostics {
     let service = service_state().await;
     match service.as_deref() {
         Some("active") => checks.push(Check::pass("VRT service", "vrt-tunnel.service is active")),
-        Some(state) => checks.push(Check::fail(
-            "VRT service",
-            format!("vrt-tunnel.service is {state}"),
-            "sudo systemctl enable --now vrt-tunnel.service; then check: journalctl -u vrt-tunnel",
-        )),
-        None if systemd => checks.push(Check::fail(
-            "VRT service",
-            "vrt-tunnel.service is not installed",
-            "reinstall the vrt-connect package or run: sudo systemctl start vrt-tunnel.service",
-        )),
+        Some(state) => checks.push(
+            Check::fail(
+                "VRT service",
+                format!("vrt-tunnel.service is {state}"),
+                "sudo systemctl enable --now vrt-tunnel.service; then check: journalctl -u vrt-tunnel",
+            )
+            .root()
+            .restart(),
+        ),
+        None if systemd => checks.push(
+            Check::fail(
+                "VRT service",
+                "vrt-tunnel.service is not installed",
+                "reinstall the vrt-connect package or run: sudo systemctl start vrt-tunnel.service",
+            )
+            .root()
+            .restart(),
+        ),
         None => checks.push(Check::warn(
             "VRT service",
             "systemd is unavailable; service state cannot be verified",
@@ -152,22 +204,29 @@ pub async fn diagnostics() -> Diagnostics {
                     "current user may use the service",
                 ));
             } else {
-                checks.push(Check::fail(
-                    "User group membership",
-                    format!(
-                        "uid {} is not in the vrtvpn group (gid {gid})",
-                        identity.uid
-                    ),
-                    "sudo usermod -aG vrtvpn \"$USER\"; then sign out and back in",
-                ));
+                checks.push(
+                    Check::fail(
+                        "User group membership",
+                        format!(
+                            "uid {} is not in the vrtvpn group (gid {gid})",
+                            identity.uid
+                        ),
+                        "sudo usermod -aG vrtvpn \"$USER\"; then sign out and back in",
+                    )
+                    .root()
+                    .relogin(),
+                );
             }
         }
         None => {
-            checks.push(Check::fail(
-                "vrtvpn group",
-                "the vrtvpn system group does not exist",
-                "reinstall the package, or create it: sudo systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf",
-            ));
+            checks.push(
+                Check::fail(
+                    "vrtvpn group",
+                    "the vrtvpn system group does not exist",
+                    "reinstall the package, or create it: sudo systemd-sysusers /usr/lib/sysusers.d/vrt-tunnel.conf",
+                )
+                .root(),
+            );
             checks.push(Check::fail(
                 "User group membership",
                 "cannot be evaluated without the vrtvpn group",
@@ -186,21 +245,26 @@ pub async fn diagnostics() -> Diagnostics {
             "TUN availability",
             "/dev/net/tun is not a character device",
             "sudo modprobe tun",
-        ),
+        )
+        .root(),
         Err(error) => Check::fail(
             "TUN availability",
             format!("/dev/net/tun: {error}"),
             "sudo modprobe tun && ls -l /dev/net/tun",
-        ),
+        )
+        .root(),
     });
 
     match tool_version("nft", &["--version"]).await {
         Some(version) => checks.push(Check::pass("nftables", version)),
-        None => checks.push(Check::fail(
-            "nftables",
-            "the nft tool was not found",
-            "sudo apt install nftables",
-        )),
+        None => checks.push(
+            Check::fail(
+                "nftables",
+                "the nft tool was not found",
+                "sudo apt install nftables",
+            )
+            .root(),
+        ),
     }
 
     for (label, name) in [("sing-box", "sing-box"), ("Xray", "xray")] {
@@ -215,6 +279,30 @@ pub async fn diagnostics() -> Diagnostics {
     }
 
     checks.push(Check::pass("DNS backend", dns_backend().await));
+
+    for (label, unit) in [
+        ("systemd-resolved", "systemd-resolved.service"),
+        ("NetworkManager", "NetworkManager.service"),
+    ] {
+        let state = output_any("systemctl", &["is-active", unit])
+            .await
+            .unwrap_or_default();
+        if state == "active" {
+            checks.push(Check::pass(label, format!("{unit} is active")));
+        } else if state.is_empty() {
+            checks.push(Check::warn(
+                label,
+                "state could not be read",
+                format!("check manually: systemctl status {unit}"),
+            ));
+        } else {
+            checks.push(Check::warn(
+                label,
+                format!("{unit} is {state}"),
+                "VRT redirects port 53 itself, so this is optional; start it only if you want system-wide DNS integration",
+            ));
+        }
+    }
 
     let (ipv4, ipv6) = address_summary().await;
     checks.push(ipv4);
@@ -355,6 +443,16 @@ async fn output_any(program: &str, args: &[&str]) -> Option<String> {
 
 async fn tool_version(program: &str, args: &[&str]) -> Option<String> {
     output(program, args).await
+}
+
+async fn glibc_version() -> Option<String> {
+    let text = output_any("ldd", &["--version"]).await?;
+    let version = text.lines().next()?.split_whitespace().last()?;
+    version
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_digit())
+        .then(|| format!("GLIBC {version}"))
 }
 
 async fn core_version(name: &str) -> Option<String> {
@@ -529,14 +627,18 @@ fn socket_check(identity: &Identity) -> Check {
             "Control socket",
             format!("{path} is missing"),
             "start the service: sudo systemctl start vrt-tunnel.service",
-        );
+        )
+        .root()
+        .restart();
     };
     if !file_type_is_socket(&meta) {
         return Check::fail(
             "Control socket",
             format!("{path} is not a Unix socket"),
             "remove the stale path and restart vrt-tunnel.service",
-        );
+        )
+        .root()
+        .restart();
     }
     let mode = meta.mode() & 0o777;
     let owned = meta.uid() == identity.uid || identity.uid == 0;
@@ -550,7 +652,9 @@ fn socket_check(identity: &Identity) -> Check {
                 meta.gid()
             ),
             "add the user to vrtvpn (sudo usermod -aG vrtvpn \"$USER\") and sign in again",
-        );
+        )
+        .root()
+        .relogin();
     }
     if mode & 0o007 != 0 {
         return Check::warn(

@@ -617,6 +617,21 @@ fn print_diagnostics(report: &vrt_core::linux::Diagnostics) {
         if let Some(fix) = &check.fix {
             println!("       → {fix}");
         }
+        if let Some(requires) = &check.requires {
+            let mut needs = Vec::new();
+            if requires.root {
+                needs.push("root");
+            }
+            if requires.relogin {
+                needs.push("re-login");
+            }
+            if requires.restart_service {
+                needs.push("service restart");
+            }
+            if !needs.is_empty() {
+                println!("       (requires: {})", needs.join(", "));
+            }
+        }
     }
     match report.issues {
         0 => println!("\nSummary: no issues found."),
